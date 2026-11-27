@@ -327,9 +327,18 @@ async function process(onlyFirst) {
   const all = (await view.getVisibleRecordIdList()).filter(Boolean);
   logBox.innerHTML = '';
   log(`正在筛选记录（共 ${all.length} 条）…`);
-  let ids = [], doneCount = 0;
+  // 统一格式：2026/11/01、2026.11、2026年11月 都按 2026-11-01 / 2026-11 比较
+  const norm = s => String(s).trim().replace(/[\/.年月]/g, '-').replace(/日$/, '').replace(/-+$/, '')
+    .replace(/-(\d)(?=-|$)/g, '-0$1');
+  const want = norm(mValue);
+  const monthOk = v => { const n = norm(v); return n === want || n.startsWith(want + '-'); };
+  let ids = [], doneCount = 0, sample = '';
   for (const rid of all) {
-    if (mField && (await cell(mField, rid)).trim() !== mValue) continue;
+    if (mField) {
+      const v = await cell(mField, rid);
+      if (!sample && v) sample = v;
+      if (!monthOk(v)) continue;
+    }
     if (skipDone) {
       const v = await table.getCellValue(attId, rid);
       if (Array.isArray(v) && v.length) { doneCount++; continue; }
@@ -338,6 +347,7 @@ async function process(onlyFirst) {
     if (onlyFirst) break;
   }
   log(`符合条件 ${ids.length} 人` + (skipDone && !onlyFirst ? `，已有 PDF 跳过 ${doneCount} 人` : ''));
+  if (!ids.length && mField && sample) log(`提示：月份字段里的值长这样「${sample}」，请对照修改月份值`, 'warn');
   if (!ids.length) return alert('没有需要生成的记录：请检查月份值是否填对，或这个月是否已经全部生成过了');
   if (!onlyFirst && !confirm(`将为 ${ids.length} 名员工生成工资单，继续吗？`)) return;
 
