@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工资单 PDF 生成器</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 13px; color: #1f2329; margin: 0; padding: 14px; }
+  h3 { margin: 0 0 4px; font-size: 16px; }
+  .tip { color: #646a73; font-size: 12px; margin-bottom: 12px; line-height: 1.5; }
+  label { display: block; margin: 10px 0 4px; font-weight: 600; }
+  select, input { width: 100%; padding: 6px 8px; border: 1px solid #d0d3d6; border-radius: 6px; font-size: 13px; background: #fff; }
+  details { margin-top: 12px; border: 1px solid #e4e6e8; border-radius: 6px; padding: 6px 10px; }
+  summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  .grp { margin-top: 10px; color: #3370ff; font-weight: 600; font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+  .row span { flex: 0 0 120px; font-size: 12px; }
+  .row select { flex: 1; }
+  .btns { display: flex; gap: 8px; margin-top: 14px; }
+  button { flex: 1; padding: 8px; border: none; border-radius: 6px; font-size: 13px; cursor: pointer; background: #3370ff; color: #fff; }
+  button.sec { background: #fff; color: #3370ff; border: 1px solid #3370ff; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  #log { margin-top: 12px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; max-height: 260px; overflow: auto; background: #f5f6f7; border-radius: 6px; padding: 8px; display: none; }
+  label.chk { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+  label.chk input { width: auto; }
+  .warn { color: #d83931; }
+  .ok { color: #2ea121; }
+</style>
+</head>
+<body>
+<h3>工资单 PDF 生成器</h3>
+<div class="tip">为指定月份的每位员工生成一份加密 PDF 工资单，存入附件字段。已经有 PDF 的员工会自动跳过。</div>
+
+<label>数据表</label>
+<select id="table"></select>
+
+<label>视图（一般选「表格」即可）</label>
+<select id="view"></select>
+
+<label>只处理哪个月的记录</label>
+<div class="row" style="margin:0">
+  <select id="mField" style="flex:1"></select>
+  <span style="flex:0 0 auto">等于</span>
+  <input id="mValue" placeholder="例如 2026-11" style="flex:1">
+</div>
+
+<label class="chk"><input type="checkbox" id="skipDone" checked> 跳过已经有 PDF 的员工（防止重复生成）</label>
+
+<label>工资月份（显示在工资单上，也用于文件名）</label>
+<input id="month" placeholder="例如 November 2026">
+
+<label>公司名称</label>
+<input id="company" value="AVIC INTERNATIONAL (ZAMBIA) LIMITED">
+
+<details>
+  <summary>字段对应（已按字段名自动匹配，请核对）</summary>
+  <div id="map"></div>
+</details>
+
+<label>PDF 打开密码取自哪个字段</label>
+<select id="pwd"></select>
+
+<label>PDF 保存到哪个附件字段（会覆盖原有附件）</label>
+<select id="att"></select>
+
+<div class="btns">
+  <button id="btnTest" class="sec">试生成第一条</button>
+  <button id="btnRun">生成全部</button>
+</div>
+<div id="log"></div>
+
+<script type="module">
+import { bitable, FieldType } from 'https://esm.sh/@lark-base-open/js-sdk@0.3.5';
+
+/* ---------- 工资单项目定义：key, 工资单上显示的英文, 自动匹配关键词 ---------- */
+const GROUPS = [
+  ['员工信息', [
+    ['name', 'NAME', ['姓名', 'name', 'employee name']],
+    ['empno', 'EMPLOYEE NO.', ['工号', '员工编号', 'employee no', 'employee id', 'emp no']],
+    ['nrc', 'NRC NO.', ['nrc']],
+    ['occupation', 'OCCUPATION', ['occupation', '岗位', '职位', 'position', 'job title']],
+    ['department', 'DEPARTMENT', ['department', '部门']],
+  ]],
+  ['EARNINGS 收入', [
+    ['basic', 'Basic Salary', ['basic salary', '基本工资']],
+    ['attendance', 'Attendance Days', ['attendance days', 'attendance', '实际出勤', '出勤天数']],
+    ['mandays', 'Man-days', ['man-days', 'man days', 'mandays', '应出勤']],
+    ['actualBasic', 'Actual Basic Pay', ['actual basic', '实际基本']],
+    ['overtime', 'Overtime Pay', ['overtime', '加班']],
+    ['housing', 'Housing Allowance', ['housing', '住房']],
+    ['transport', 'Transport Allowance', ['transport', '交通']],
+    ['lunch', 'Lunch Allowance', ['lunch', '午餐', '餐补']],
+    ['otherAllow', 'Other Allowance', ['other allowance', '其他补贴', '其他津贴']],
+    ['travel', 'Travel Allowance', ['travel allowance', '出差补助', '出差补贴']],
+    ['bonus', 'Bonus', ['bonus', '奖金']],
+    ['leave', 'Leave Days', ['leave days', '休假天数', '假期天数']],
+    ['gratuity', 'Gratuity', ['gratuity']],
+    ['gross', 'Gross Emoluments', ['gross', '应发']],
+  ]],
+  ['DEDUCTIONS 扣款', [
+    ['nhis', 'NHIS', ['nhis', 'nhima']],
+    ['napsa', 'NAPSA', ['napsa']],
+    ['paye', 'PAYE', ['paye']],
+    ['helsb', 'HELSB', ['helsb']],
+    ['advance', 'Salary Advance', ['salary advance', 'advance', '借支', '预支']],
+    ['paidOther', 'Paid Other Allowance', ['paid other']],
+    ['totalDed', 'Total Deductions', ['total deduction', '扣款合计', '扣除合计']],
+  ]],
+  ['NET PAY 实发', [
+    ['net', 'NET PAY', ['net pay', 'net', '实发']],
+  ]],
+  ['PAYMENT INFO 支付信息', [
+    ['payMethod', 'Payment Method', ['payment method', '支付方式', '发放方式']],
+    ['bank', 'Bank', ['bank name', '开户行', '银行名称', 'bank']],
+    ['account', 'Account Number', ['account number', 'account no', '银行账号', '账号']],
+  ]],
+];
+const NON_MONEY = new Set(['attendance', 'mandays', 'leave']);
+
+const $ = id => document.getElementById(id);
+const logBox = $('log');
+function log(msg, cls) {
+  logBox.style.display = 'block';
+  const d = document.createElement('div');
+  if (cls) d.className = cls;
+  d.textContent = msg;
+  logBox.appendChild(d);
+  logBox.scrollTop = logBox.scrollHeight;
+}
+
+let table, fields = [];
+
+/* ---------- 读取单元格为文本（兼容各种字段类型） ---------- */
+function toText(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean).join(' ');
+  if (typeof v === 'object') return toText(v.text ?? v.name ?? v.value ?? v.en_name ?? '');
+  return String(v);
+}
+async function cell(fieldId, recordId) {
+  if (!fieldId) return '';
+  try {
+    if (table.getCellString) return (await table.getCellString(fieldId, recordId)) ?? '';
+  } catch (e) { /* 回退到 getCellValue */ }
+  return toText(await table.getCellValue(fieldId, recordId));
+}
+
+/* ---------- 界面初始化 ---------- */
+function fillSelect(sel, items, emptyLabel, selected) {
+  sel.innerHTML = '';
+  if (emptyLabel !== null) sel.add(new Option(emptyLabel, ''));
+  items.forEach(it => sel.add(new Option(it.name, it.id)));
+  if (selected !== undefined) sel.value = selected;
+}
+function autoMatch(keys) {
+  const low = fields.map(f => ({ ...f, l: f.name.toLowerCase().trim() }));
+  for (const k of keys) { const f = low.find(x => x.l === k); if (f) return f.id; }
+  for (const k of keys) { const f = low.find(x => x.l.includes(k)); if (f) return f.id; }
+  return '';
+}
+function storeKey() { return 'payslip-map-' + table.id; }
+function loadSaved() { try { return JSON.parse(localStorage.getItem(storeKey()) || '{}'); } catch (e) { return {}; } }
+function saveMap() {
+  const m = { pwd: $('pwd').value, att: $('att').value, company: $('company').value,
+              mField: $('mField').value, mValue: $('mValue').value, skipDone: $('skipDone').checked };
+  document.querySelectorAll('#map select').forEach(s => m[s.dataset.key] = s.value);
+  try { localStorage.setItem(storeKey(), JSON.stringify(m)); } catch (e) { /* 忽略 */ }
+}
+
+async function loadTable(tableId) {
+  table = await bitable.base.getTableById(tableId);
+  fields = await table.getFieldMetaList();
+  const views = await table.getViewMetaList();
+  fillSelect($('view'), views, null);
+  const saved = loadSaved();
+  if (saved.company) $('company').value = saved.company;
+
+  const map = $('map');
+  map.innerHTML = '';
+  for (const [title, items] of GROUPS) {
+    const g = document.createElement('div');
+    g.className = 'grp'; g.textContent = title; map.appendChild(g);
+    for (const [key, label, kws] of items) {
+      const row = document.createElement('div'); row.className = 'row';
+      const sp = document.createElement('span'); sp.textContent = label;
+      const sel = document.createElement('select'); sel.dataset.key = key;
+      fillSelect(sel, fields, '— 不显示 —', saved[key] !== undefined ? saved[key] : autoMatch(kws));
+      sel.onchange = saveMap;
+      row.append(sp, sel); map.appendChild(row);
+    }
+  }
+  fillSelect($('mField'), fields, '— 不限月份 —', saved.mField ?? autoMatch(['month', '月份']));
+  if (saved.mValue) $('mValue').value = saved.mValue;
+  if (saved.skipDone !== undefined) $('skipDone').checked = saved.skipDone;
+  fillSelect($('pwd'), fields, '— 不加密 —', saved.pwd ?? autoMatch(['pin', 'password', '密码']));
+  const atts = fields.filter(f => f.type === FieldType.Attachment);
+  fillSelect($('att'), atts, '— 请选择附件字段 —', saved.att ?? autoMatch.call(null, ['工资单pdf', 'payslip']));
+  if (!atts.find(a => a.id === $('att').value)) $('att').value = '';
+}
+
+/* ---------- 生成 PDF ---------- */
+function money(s) {
+  const n = Number(String(s).replace(/,/g, ''));
+  if (s === '' || isNaN(n)) return s || '0.00';
+  return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function maskAcc(s) { s = String(s).replace(/\s/g, ''); return s.length > 4 ? '****' + s.slice(-4) : s; }
+
+/* PDF-BUILDER-START */
+function buildPdf(d, opt) {
+  const { jsPDF } = window.jspdf;
+  const cfg = { unit: 'mm', format: 'a4' };
+  if (opt.password) {
+    cfg.encryption = {
+      userPassword: String(opt.password),
+      ownerPassword: opt.owner,
+      userPermissions: ['print'],
+    };
+  }
+  const doc = new jsPDF(cfg);
+  const L = 20, R = 190, MID = 105;
+  let y = 24;
+  const hr = (yy, w = 0.3) => { doc.setLineWidth(w); doc.setDrawColor(180); doc.line(L, yy, R, yy); };
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(15);
+  doc.text(opt.company, MID, y, { align: 'center' }); y += 7;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(11);
+  doc.text('PAY SLIP - ' + opt.month, MID, y, { align: 'center' }); y += 6;
+  hr(y); y += 7;
+
+  // 员工信息：两列
+  doc.setFontSize(10);
+  const info = d.info.filter(x => x.value !== '');
+  for (let i = 0; i < info.length; i += 2) {
+    [info[i], info[i + 1]].forEach((it, c) => {
+      if (!it) return;
+      const x = c === 0 ? L : MID + 5;
+      doc.setFont('helvetica', 'bold'); doc.text(it.label + ':', x, y);
+      doc.setFont('helvetica', 'normal'); doc.text(String(it.value), x + 34, y, { maxWidth: 48 });
+    });
+    y += 6.5;
+  }
+  y += 1; hr(y); y += 7;
+
+  // 收入 / 扣款 两栏
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5);
+  doc.text('EARNINGS', L, y); doc.text('DEDUCTIONS', MID + 5, y); y += 3;
+  doc.setLineWidth(0.2); doc.line(L, y, MID - 5, y); doc.line(MID + 5, y, R, y); y += 5.5;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  const top = y;
+  const col = (rows, x1, x2) => {
+    let yy = top;
+    rows.forEach(r => {
+      if (r.bold) { doc.setLineWidth(0.2); doc.line(x1, yy - 4, x2, yy - 4); yy += 1.5; doc.setFont('helvetica', 'bold'); }
+      doc.text(r.label, x1, yy);
+      doc.text(String(r.value), x2, yy, { align: 'right' });
+      doc.setFont('helvetica', 'normal');
+      yy += 6.2;
+    });
+    return yy;
+  };
+  const y1 = col(d.earnings, L, MID - 5);
+  const y2 = col(d.deductions, MID + 5, R);
+  y = Math.max(y1, y2) + 2;
+
+  // 实发
+  doc.setFillColor(242, 243, 245); doc.rect(L, y, R - L, 13, 'F');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+  doc.text('NET PAY', L + 5, y + 8.5);
+  doc.setFontSize(14); doc.text('K ' + d.net, R - 5, y + 8.5, { align: 'right' });
+  y += 22;
+
+  // 支付信息
+  const pay = d.payment.filter(x => x.value !== '');
+  if (pay.length) {
+    doc.setFontSize(10.5); doc.text('Payment Info', L, y); y += 6.5;
+    doc.setFontSize(10);
+    pay.forEach(p => {
+      doc.setFont('helvetica', 'normal'); doc.text(p.label + ':', L, y);
+      doc.setFont('helvetica', 'bold'); doc.text(String(p.value), L + 60, y);
+      y += 6;
+    });
+    y += 2;
+  }
+  hr(y); y += 6;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(90);
+  doc.text('This payslip is autogenerated and does not require a signature.', L, y);
+  doc.setTextColor(0);
+  return doc;
+}
+/* PDF-BUILDER-END */
+
+async function collect(recordId) {
+  const m = {};
+  document.querySelectorAll('#map select').forEach(s => m[s.dataset.key] = s.value);
+  const get = k => cell(m[k], recordId);
+  const out = { info: [], earnings: [], deductions: [], payment: [], net: '0.00', name: '' };
+  for (const [title, items] of GROUPS) {
+    for (const [key, label] of items) {
+      if (!m[key]) continue;
+      let v = (await get(key)).trim();
+      if (title.startsWith('员工信息')) { out.info.push({ label, value: v }); if (key === 'name') out.name = v; }
+      else if (title.startsWith('EARNINGS')) out.earnings.push({ label, value: NON_MONEY.has(key) ? (v || '0') : money(v), bold: key === 'gross' });
+      else if (title.startsWith('DEDUCTIONS')) out.deductions.push({ label, value: money(v), bold: key === 'totalDed' });
+      else if (key === 'net') out.net = money(v);
+      else out.payment.push({ label, value: key === 'account' ? maskAcc(v) : v });
+    }
+  }
+  return out;
+}
+
+function safeName(s) { return (s || 'Employee').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60); }
+function randomOwner() { return Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); }
+
+async function process(onlyFirst) {
+  const month = $('month').value.trim();
+  const attId = $('att').value;
+  if (!month) return alert('请先填写工资月份');
+  if (!attId) return alert('请先选择保存 PDF 的附件字段（没有的话先在表里新建一个「附件」类型字段）');
+  saveMap();
+  const mField = $('mField').value, mValue = $('mValue').value.trim();
+  if (mField && !mValue) return alert('请填写要处理的月份值，例如 2026-11；或把月份字段选为「不限月份」');
+  const skipDone = $('skipDone').checked;
+  const view = await table.getViewById($('view').value);
+  const all = (await view.getVisibleRecordIdList()).filter(Boolean);
+  logBox.innerHTML = '';
+  log(`正在筛选记录（共 ${all.length} 条）…`);
+  // 统一格式：2026/11/01、2026.11、2026年11月 都按 2026-11-01 / 2026-11 比较
+  const norm = s => String(s).trim().replace(/[\/.年月]/g, '-').replace(/日$/, '').replace(/-+$/, '')
+    .replace(/-(\d)(?=-|$)/g, '-0$1');
+  const want = norm(mValue);
+  const monthOk = v => { const n = norm(v); return n === want || n.startsWith(want + '-'); };
+  let ids = [], doneCount = 0, sample = '';
+  for (const rid of all) {
+    if (mField) {
+      const v = await cell(mField, rid);
+      if (!sample && v) sample = v;
+      if (!monthOk(v)) continue;
+    }
+    if (skipDone) {
+      const v = await table.getCellValue(attId, rid);
+      if (Array.isArray(v) && v.length) { doneCount++; continue; }
+    }
+    ids.push(rid);
+    if (onlyFirst) break;
+  }
+  log(`符合条件 ${ids.length} 人` + (skipDone && !onlyFirst ? `，已有 PDF 跳过 ${doneCount} 人` : ''));
+  if (!ids.length && mField && sample) log(`提示：月份字段里的值长这样「${sample}」，请对照修改月份值`, 'warn');
+  if (!ids.length) return alert('没有需要生成的记录：请检查月份值是否填对，或这个月是否已经全部生成过了');
+  if (!onlyFirst && !confirm(`将为 ${ids.length} 名员工生成工资单，继续吗？`)) return;
+
+  const attField = await table.getField(attId);
+  const pwdId = $('pwd').value;
+  const company = $('company').value.trim();
+  const owner = randomOwner();
+  $('btnRun').disabled = $('btnTest').disabled = true;
+  let ok = 0; const skipped = [];
+  for (let i = 0; i < ids.length; i++) {
+    const rid = ids[i];
+    try {
+      const d = await collect(rid);
+      const pwd = pwdId ? (await cell(pwdId, rid)).trim() : '';
+      if (pwdId && !pwd) { skipped.push(`${d.name || rid}：密码字段为空`); log(`跳过 ${d.name}：密码字段为空`, 'warn'); continue; }
+      const doc = buildPdf(d, { password: pwd, owner, company, month });
+      const file = new File([doc.output('blob')], `Payslip_${safeName(month)}_${safeName(d.name)}.pdf`, { type: 'application/pdf' });
+      await attField.setValue(rid, file);
+      ok++;
+      log(`(${i + 1}/${ids.length}) ✓ ${d.name}`);
+    } catch (e) {
+      skipped.push(`${rid}：${e.message || e}`);
+      log(`(${i + 1}/${ids.length}) ✗ ${rid}：${e.message || e}`, 'warn');
+    }
+  }
+  log(`完成：成功 ${ok} 份，跳过/失败 ${skipped.length} 份。`, skipped.length ? 'warn' : 'ok');
+  $('btnRun').disabled = $('btnTest').disabled = false;
+}
+
+/* ---------- 启动 ---------- */
+(async () => {
+  try {
+    const metas = await bitable.base.getTableMetaList();
+    fillSelect($('table'), metas, null);
+    const active = await bitable.base.getActiveTable();
+    $('table').value = active.id;
+    await loadTable(active.id);
+  } catch (e) {
+    log('初始化失败：' + (e.message || e) + '\n请确认是在飞书多维表格的插件面板中打开。', 'warn');
+  }
+  $('table').onchange = e => loadTable(e.target.value);
+  ['pwd', 'att', 'company', 'mField', 'mValue', 'skipDone'].forEach(id => $(id).onchange = saveMap);
+  $('btnTest').onclick = () => process(true);
+  $('btnRun').onclick = () => process(false);
+})();
+</script>
+</body>
+</html>
