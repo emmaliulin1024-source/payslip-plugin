@@ -85,7 +85,7 @@ const GROUPS = [
   ]],
   ['EARNINGS 收入', [
     ['basic', 'Basic Salary', ['basic salary', '基本工资']],
-    ['attendance', 'Attendance Days', ['attendance days', 'attendance', '实际出勤', '出勤天数']],
+    ['attendance', 'Attendance Days', ['attendance days', '当月出勤', '实际出勤', '出勤天数']],
     ['mandays', 'Man-days', ['man-days', 'man days', 'mandays', '应出勤']],
     ['actualBasic', 'Actual Basic Pay', ['actual basic', '实际基本']],
     ['overtime', 'Overtime Pay', ['overtime', '加班']],
@@ -94,7 +94,15 @@ const GROUPS = [
     ['lunch', 'Lunch Allowance', ['lunch', '午餐', '餐补']],
     ['otherAllow', 'Other Allowance', ['other allowance', '其他补贴', '其他津贴']],
     ['travel', 'Travel Allowance', ['travel allowance', '出差补助', '出差补贴']],
-    ['bonus', 'Bonus', ['bonus', '奖金']],
+    ['bAttendance', 'Attendance Bonus', ['attendance']],
+    ['bLeadership', 'Leadership Bonus', ['leadership']],
+    ['bTalk', 'Talk Time Bonus', ['talk time']],
+    ['bConf', 'Confidentiality Bonus', ['confidentiality']],
+    ['bFarmer', "Farmer's Day Bonus", ["farmer's day", 'farmer']],
+    ['bXmas', 'Christmas Bonus', ['christmas']],
+    ['bIndep', 'Independence Day Bonus', ['independence day', 'independence']],
+    ['bOld', 'Other Bonus', ['bonus (old)']],
+    ['bonus', 'Total Bonus', ['bonus', '奖金']],
     ['leave', 'Leave Days', ['leave days', '休假天数', '假期天数']],
     ['gratuity', 'Gratuity', ['gratuity']],
     ['gross', 'Gross Emoluments', ['gross', '应发']],
@@ -118,6 +126,9 @@ const GROUPS = [
   ]],
 ];
 const NON_MONEY = new Set(['attendance', 'mandays', 'leave']);
+/* 单项奖金：金额 > 0 才显示，缩进列在 Total Bonus 上方 */
+const BONUS_PARTS = new Set(['bAttendance', 'bLeadership', 'bTalk', 'bConf', 'bFarmer', 'bXmas', 'bIndep', 'bOld']);
+const num = s => { const n = Number(String(s ?? '').replace(/,/g, '')); return isNaN(n) ? 0 : n; };
 
 const $ = id => document.getElementById(id);
 const logBox = $('log');
@@ -255,10 +266,12 @@ function buildPdf(d, opt) {
     let yy = top;
     rows.forEach(r => {
       if (r.bold) { doc.setLineWidth(0.2); doc.line(x1, yy - 4, x2, yy - 4); yy += 1.5; doc.setFont('helvetica', 'bold'); }
-      doc.text(r.label, x1, yy);
+      if (r.strong) doc.setFont('helvetica', 'bold');
+      if (r.indent) { doc.setFontSize(9); doc.setTextColor(90); }
+      doc.text(r.label, r.indent ? x1 + 4 : x1, yy);
       doc.text(String(r.value), x2, yy, { align: 'right' });
-      doc.setFont('helvetica', 'normal');
-      yy += 6.2;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(0);
+      yy += r.indent ? 5.4 : 6.2;
     });
     return yy;
   };
@@ -298,10 +311,18 @@ async function collect(recordId) {
   document.querySelectorAll('#map select').forEach(s => m[s.dataset.key] = s.value);
   const get = k => cell(m[k], recordId);
   const out = { info: [], earnings: [], deductions: [], payment: [], net: '0.00', name: '' };
+  const bonusParts = []; let bonusDone = false;
   for (const [title, items] of GROUPS) {
     for (const [key, label] of items) {
       if (!m[key]) continue;
       let v = (await get(key)).trim();
+      if (BONUS_PARTS.has(key)) { if (num(v) > 0) bonusParts.push({ label, value: money(v), indent: true }); continue; }
+      if (key === 'bonus') {
+        // 合计为 0：明细和合计都不显示
+        if (num(v) > 0) out.earnings.push(...bonusParts, { label, value: money(v), strong: true });
+        bonusDone = true; continue;
+      }
+      if (key === 'gross' && !bonusDone && bonusParts.length) { out.earnings.push(...bonusParts); bonusDone = true; }
       if (title.startsWith('员工信息')) { out.info.push({ label, value: v }); if (key === 'name') out.name = v; }
       else if (title.startsWith('EARNINGS')) out.earnings.push({ label, value: NON_MONEY.has(key) ? (v || '0') : money(v), bold: key === 'gross' });
       else if (title.startsWith('DEDUCTIONS')) out.deductions.push({ label, value: money(v), bold: key === 'totalDed' });
