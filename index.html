@@ -83,11 +83,11 @@ const GROUPS = [
     ['occupation', 'OCCUPATION', ['occupation', '岗位', '职位', 'position', 'job title']],
   ]],
   ['EARNINGS 收入', [
-    ['basic', 'Basic Salary', ['basic salary', '基本工资']],
+    ['basic', 'Basic Salary', ['basic pay', 'basic salary']],
     ['attendance', 'Attendance Days', ['attendance days', '当月出勤', '实际出勤', '出勤天数']],
     ['mandays', 'Man-days', ['man-days', 'man days', 'mandays', '应出勤']],
     ['actualBasic', 'Actual Basic Pay', ['actual basic', '实际基本']],
-    ['overtime', 'Overtime Pay', ['overtime', '加班']],
+    ['overtime', 'Overtime Pay', ['overtime pay', '加班费']],
     ['housing', 'Housing Allowance', ['housing', '住房']],
     ['transport', 'Transport Allowance', ['transport', '交通']],
     ['lunch', 'Lunch Allowance', ['lunch', '午餐', '餐补']],
@@ -118,7 +118,7 @@ const GROUPS = [
     ['totalDed', 'Total Deductions', ['total deduction', '扣款合计', '扣除合计']],
   ]],
   ['NET PAY 实发', [
-    ['net', 'NET PAY', ['net pay', 'net', '实发']],
+    ['net', 'NET PAY', ['balance', 'net pay', '实发']],
   ]],
   ['PAYMENT INFO 支付信息', [
     ['payMethod', 'Payment Method', ['payment method', '支付方式', '发放方式']],
@@ -175,17 +175,8 @@ function autoMatch(keys) {
   for (const k of keys) { const f = low.find(x => x.l.includes(k)); if (f) return f.id; }
   return '';
 }
-function storeKey() { return 'payslip-map-v2-' + table.id; }
-function loadSaved() {
-  try {
-    const v2 = localStorage.getItem(storeKey());
-    if (v2) return JSON.parse(v2);
-    // 从旧版设置迁移：出差补贴改为取「other allowance/出差补贴」，旧的对应关系不再沿用
-    const v1 = JSON.parse(localStorage.getItem('payslip-map-' + table.id) || '{}');
-    delete v1.travel; delete v1.otherAllow;
-    return v1;
-  } catch (e) { return {}; }
-}
+function storeKey() { return 'payslip-map-v3-' + table.id; }
+function loadSaved() { try { return JSON.parse(localStorage.getItem(storeKey()) || '{}'); } catch (e) { return {}; } }
 function saveMap() {
   const m = { pwd: $('pwd').value, att: $('att').value, company: $('company').value,
               mField: $('mField').value, mValue: $('mValue').value, skipDone: $('skipDone').checked };
