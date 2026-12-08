@@ -81,7 +81,6 @@ const GROUPS = [
     ['empno', 'EMPLOYEE NO.', ['工号', '员工编号', 'employee no', 'employee id', 'emp no']],
     ['nrc', 'NRC NO.', ['nrc']],
     ['occupation', 'OCCUPATION', ['occupation', '岗位', '职位', 'position', 'job title']],
-    ['department', 'DEPARTMENT', ['department', '部门']],
   ]],
   ['EARNINGS 收入', [
     ['basic', 'Basic Salary', ['basic salary', '基本工资']],
@@ -92,8 +91,9 @@ const GROUPS = [
     ['housing', 'Housing Allowance', ['housing', '住房']],
     ['transport', 'Transport Allowance', ['transport', '交通']],
     ['lunch', 'Lunch Allowance', ['lunch', '午餐', '餐补']],
-    ['otherAllow', 'Other Allowance', ['other allowance', '其他补贴', '其他津贴']],
-    ['travel', 'Travel Allowance', ['travel allowance', '出差补助', '出差补贴']],
+    ['otherAllow', 'Other Allowance', ['其他津贴']],
+    ['travel', 'Travel Allowance', ['other allowance/出差补贴', 'travel allowance', '出差补贴']],
+    ['after20', 'After 20hrs Allowance', ['八点后补贴/after 20hrs', 'after 20hrs', '八点后补贴']],
     ['bAttendance', 'Attendance Bonus', ['attendance']],
     ['bLeadership', 'Leadership Bonus', ['leadership']],
     ['bTalk', 'Talk Time Bonus', ['talk time']],
@@ -103,6 +103,7 @@ const GROUPS = [
     ['bIndep', 'Independence Day Bonus', ['independence day', 'independence']],
     ['bOld', 'Other Bonus', ['bonus (old)']],
     ['bonus', 'Total Bonus', ['bonus', '奖金']],
+    ['labour', 'Labour Day Allowance', ['labour day']],
     ['leave', 'Leave Days', ['leave days', '休假天数', '假期天数']],
     ['gratuity', 'Gratuity', ['gratuity']],
     ['gross', 'Gross Emoluments', ['gross', '应发']],
@@ -126,6 +127,8 @@ const GROUPS = [
   ]],
 ];
 const NON_MONEY = new Set(['attendance', 'mandays', 'leave']);
+/* 金额为 0 时不显示的收入项 */
+const HIDE_ZERO = new Set(['travel', 'after20', 'labour', 'otherAllow']);
 /* 单项奖金：金额 > 0 才显示，缩进列在 Total Bonus 上方 */
 const BONUS_PARTS = new Set(['bAttendance', 'bLeadership', 'bTalk', 'bConf', 'bFarmer', 'bXmas', 'bIndep', 'bOld']);
 const num = s => { const n = Number(String(s ?? '').replace(/,/g, '')); return isNaN(n) ? 0 : n; };
@@ -172,8 +175,17 @@ function autoMatch(keys) {
   for (const k of keys) { const f = low.find(x => x.l.includes(k)); if (f) return f.id; }
   return '';
 }
-function storeKey() { return 'payslip-map-' + table.id; }
-function loadSaved() { try { return JSON.parse(localStorage.getItem(storeKey()) || '{}'); } catch (e) { return {}; } }
+function storeKey() { return 'payslip-map-v2-' + table.id; }
+function loadSaved() {
+  try {
+    const v2 = localStorage.getItem(storeKey());
+    if (v2) return JSON.parse(v2);
+    // 从旧版设置迁移：出差补贴改为取「other allowance/出差补贴」，旧的对应关系不再沿用
+    const v1 = JSON.parse(localStorage.getItem('payslip-map-' + table.id) || '{}');
+    delete v1.travel; delete v1.otherAllow;
+    return v1;
+  } catch (e) { return {}; }
+}
 function saveMap() {
   const m = { pwd: $('pwd').value, att: $('att').value, company: $('company').value,
               mField: $('mField').value, mValue: $('mValue').value, skipDone: $('skipDone').checked };
@@ -324,12 +336,18 @@ async function collect(recordId) {
       }
       if (key === 'gross' && !bonusDone && bonusParts.length) { out.earnings.push(...bonusParts); bonusDone = true; }
       if (title.startsWith('员工信息')) { out.info.push({ label, value: v }); if (key === 'name') out.name = v; }
-      else if (title.startsWith('EARNINGS')) out.earnings.push({ label, value: NON_MONEY.has(key) ? (v || '0') : money(v), bold: key === 'gross' });
+      else if (title.startsWith('EARNINGS')) {
+        if (HIDE_ZERO.has(key) && num(v) <= 0) continue;
+        out.earnings.push({ label, value: NON_MONEY.has(key) ? (v || '0') : money(v), bold: key === 'gross' });
+      }
       else if (title.startsWith('DEDUCTIONS')) out.deductions.push({ label, value: money(v), bold: key === 'totalDed' });
       else if (key === 'net') out.net = money(v);
       else out.payment.push({ label, value: key === 'account' ? maskAcc(v) : v });
     }
   }
+  // 部门不显示，信息区最后放生成日期，格式 2026/10/1
+  const t = new Date();
+  out.info.push({ label: 'DATE', value: `${t.getFullYear()}/${t.getMonth() + 1}/${t.getDate()}` });
   return out;
 }
 
