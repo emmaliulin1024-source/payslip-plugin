@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>部门目标导出</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<style>
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 13px; color: #1f2329; margin: 0; padding: 14px; }
+  h3 { margin: 0 0 4px; font-size: 15px; }
+  .sub { color: #8f959e; font-size: 12px; margin-bottom: 14px; }
+  label.t { display: block; font-weight: 600; margin: 12px 0 6px; }
+  select { width: 100%; padding: 6px 8px; border: 1px solid #d0d3d6; border-radius: 6px; font-size: 13px; background: #fff; }
+  .opt { display: block; margin: 4px 0; cursor: pointer; }
+  .opt small { color: #8f959e; display: block; margin-left: 20px; }
+  button { width: 100%; margin-top: 16px; padding: 9px; border: 0; border-radius: 6px; background: #3370ff; color: #fff; font-size: 14px; cursor: pointer; }
+  button:disabled { background: #a6c0ff; cursor: default; }
+  #log { display: none; margin-top: 12px; padding: 8px; background: #f5f6f7; border-radius: 6px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
+  .warn { color: #d83931; } .ok { color: #2ea121; }
+</style>
+</head>
+<body>
+<h3>部门年度目标导出</h3>
+<div class="sub">读取「绩效-部门年度目标」，导出为带格式的 Excel</div>
+
+<label class="t">年度</label>
+<select id="year"></select>
+
+<label class="t">部门</label>
+<select id="dept"></select>
+
+<label class="t">导出格式</label>
+<label class="opt"><input type="radio" name="fmt" value="B" checked> 一个里程碑一行<small>目标名称、衡量标准等单元格自动合并，接近原来的目标表</small></label>
+<label class="opt"><input type="radio" name="fmt" value="A"> 一个目标一行<small>里程碑在同一单元格内换行</small></label>
+
+<label class="t">其他</label>
+<label class="opt"><input type="checkbox" id="incCancel"> 包含「已取消」的目标</label>
+
+<button id="btn">导出 Excel</button>
+<div id="log"></div>
+
+<script type="module">
+import { bitable } from 'https://esm.sh/@lark-base-open/js-sdk@0.3.5';
+
+const TABLE_NAME = '绩效-部门年度目标';
+const ENTRY = {
+  '项目部入口': ['卢恩项目部', '萨卡项目部', '房建项目部', '机场道路桥梁项目部', '运营部', '电力'],
+  '职能部门入口': ['人力资源部', '综合管理部', '财务管理部'],
+  '市场部入口': ['市场部合同组', '市场部销售组'],
+};
+const entryOf = dept => Object.keys(ENTRY).find(k => ENTRY[k].includes(dept)) || '';
+const LABELS = {
+  '项目部入口': { gs: '子项目', dim: '管理维度' },
+  '职能部门入口': { gs: '业务板块', dim: '维度' },
+  '市场部入口': { gs: '项目/合同主体', dim: '事项类型' },
+  '': { gs: '归属', dim: '维度/事项类型' },
+};
+const EXTRA = {
+  '项目部入口': [['经营指标类型', '经营指标类型'], ['指标金额', '指标金额（万）'], ['币种', '币种'], ['三档目标', '三档目标']],
+  '职能部门入口': [['工作性质', '工作性质'], ['频率与截止规则', '频率与截止规则'], ['服务对象或协同部门', '服务对象或协同部门']],
+  '市场部入口': [['项目阶段', '项目阶段'], ['指标金额', '指标金额（万）'], ['币种', '币种']],
+  '': [],
+};
+const NEED = ['目标名称', '年度', '部门', '分类', '归属', '维度或事项类型', '衡量标准或目标值', '责任人', '监督或支持人',
+  '完成时限', '里程碑', '完成状态', '入口类型', '经营指标类型', '指标金额', '币种', '三档目标', '工作性质',
+  '频率与截止规则', '服务对象或协同部门', '项目阶段'];
+
+const $ = id => document.getElementById(id);
+function log(msg, cls) {
+  const b = $('log'); b.style.display = 'block';
+  const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = msg; b.appendChild(d);
+  b.scrollTop = b.scrollHeight;
+}
+
+let table, fieldByName = {}, fieldType = {};
+
+/* ---------- 单元格值转文本 ---------- */
+const pad = n => String(n).padStart(2, '0');
+const fmtDate = ts => { const d = new Date(ts); return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`; };
+function toText(v, type) {
+  if (v === null || v === undefined || v === '') return '';
+  if (type === 5 && typeof v === 'number') return fmtDate(v);          // 日期
+  if (type === 2) return typeof v === 'number' ? v : (Number(v) || ''); // 数字
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) {
+    if (type === 11) return v.map(u => u.name || u.enName || u.en_name || '').filter(Boolean).join('、'); // 人员
+    return v.map(x => (x && typeof x === 'object') ? (x.text ?? x.name ?? '') : String(x ?? '')).join(''); // 文本片段
+  }
+  if (typeof v === 'object') return String(v.text ?? v.name ?? v.value ?? '');
+  return String(v);
+}
+
+/* ---------- 读取全部记录 ---------- */
+async function readAll() {
+  const rows = [];
+  if (typeof table.getRecords === 'function') {
+    let pageToken;
+    do {
+      const res = await table.getRecords({ pageSize: 5000, pageToken });
+      for (const r of res.records) rows.push(r.fields);
+      pageToken = res.hasMore ? res.pageToken : undefined;
+    } while (pageToken);
+  } else {
+    const ids = await table.getRecordIdList();
+    for (const id of ids) {
+      const f = {};
+      for (const name of NEED) { const fid = fieldByName[name]; if (fid) f[fid] = await table.getCellValue(fid, id); }
+      rows.push(f);
+    }
+  }
+  return rows.map(f => {
+    const o = {};
+    for (const name of NEED) { const fid = fieldByName[name]; o[name] = fid ? toText(f[fid], fieldType[fid]) : ''; }
+    return o;
+  });
+}
+
+/* ---------- 里程碑拆分：节点 — 日期 — 责任人 ---------- */
+function splitMilestones(text) {
+  return String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(line => {
+    const p = line.split(/\s*[—–]+\s*/).map(s => s.trim());
+    if (p.length >= 3) return { node: p.slice(0, -2).join('—'), date: p[p.length - 2], who: p[p.length - 1] };
+    if (p.length === 2) return { node: p[0], date: p[1], who: '' };
+    return { node: line, date: '', who: '' };
+  });
+}
+
+/* ---------- 排序 ---------- */
+const CAT_ORDER = { '业务目标': 0, '管理目标': 1 };
+function sortGoals(list) {
+  return list.sort((a, b) =>
+    ((CAT_ORDER[a['分类']] ?? 2) - (CAT_ORDER[b['分类']] ?? 2)) ||
+    String(a['归属']).localeCompare(String(b['归属']), 'zh') ||
+    ((a['完成时限'] || '9999') < (b['完成时限'] || '9999') ? -1 : (a['完成时限'] || '9999') > (b['完成时限'] || '9999') ? 1 : 0));
+}
+
+/* ---------- 写一个部门的工作表 ---------- */
+const BORDER = { top: { style: 'thin', color: { argb: 'FFBFBFBF' } }, left: { style: 'thin', color: { argb: 'FFBFBFBF' } },
+  bottom: { style: 'thin', color: { argb: 'FFBFBFBF' } }, right: { style: 'thin', color: { argb: 'FFBFBFBF' } } };
+const WIDE = new Set(['目标名称', '衡量标准', '里程碑', '里程碑节点', '三档目标', '频率与截止规则']);
+const textLen = s => [...String(s ?? '')].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 2 : 1), 0);
+
+function addSheet(wb, year, dept, goals, fmt) {
+  const entry = entryOf(dept) || (goals[0] && goals[0]['入口类型']) || '';
+  const L = LABELS[entry] || LABELS[''];
+  const extras = (EXTRA[entry] || []).filter(([k]) => goals.some(g => g[k] !== '' && g[k] !== undefined));
+  const cols = [['#', '序号'], ['分类', '分类'], ['归属', L.gs], ['维度或事项类型', L.dim], ['目标名称', '目标名称'],
+    ['衡量标准或目标值', '衡量标准'], ...extras, ['责任人', '责任人'], ['监督或支持人', '监督或支持人'], ['完成时限', '完成时限']];
+  const msCols = fmt === 'B' ? [['@node', '里程碑节点'], ['@date', '计划时间'], ['@who', '节点责任人']] : [['里程碑', '里程碑']];
+  const allCols = [...cols, ...msCols, ['完成状态', '完成状态']];
+  const goalKeys = new Set(allCols.map(c => c[0]).filter(k => !k.startsWith('@')));
+
+  const ws = wb.addWorksheet(dept.slice(0, 31), { views: [{ state: 'frozen', ySplit: 3 }] });
+  const n = allCols.length;
+  ws.mergeCells(1, 1, 1, n);
+  ws.getCell(1, 1).value = `${year}年度 ${dept} 部门年度目标`;
+  ws.getCell(1, 1).font = { name: '微软雅黑', size: 14, bold: true };
+  ws.getRow(1).height = 26;
+  ws.mergeCells(2, 1, 2, n);
+  ws.getCell(2, 1).value = `导出时间：${fmtDate(Date.now())}　共 ${goals.length} 条目标`;
+  ws.getCell(2, 1).font = { name: '微软雅黑', size: 9, color: { argb: 'FF8F959E' } };
+
+  const head = ws.getRow(3);
+  allCols.forEach(([, label], i) => {
+    const c = head.getCell(i + 1);
+    c.value = label; c.font = { name: '微软雅黑', size: 10, bold: true };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EEF9' } };
+    c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }; c.border = BORDER;
+  });
+  head.height = 22;
+
+  const widths = allCols.map(([, label]) => textLen(label));
+  let r = 4;
+  goals.forEach((g, gi) => {
+    const ms = fmt === 'B' ? splitMilestones(g['里程碑']) : [];
+    const span = Math.max(1, ms.length);
+    for (let k = 0; k < span; k++) {
+      const row = ws.getRow(r + k);
+      allCols.forEach(([key, label], ci) => {
+        let v;
+        if (key === '#') v = gi + 1;
+        else if (key === '@node') v = ms[k] ? ms[k].node : '';
+        else if (key === '@date') v = ms[k] ? ms[k].date : '';
+        else if (key === '@who') v = ms[k] ? ms[k].who : '';
+        else v = k === 0 ? g[key] : null;
+        const c = row.getCell(ci + 1);
+        if (v !== null) c.value = v === '' ? null : v;
+        c.font = { name: '微软雅黑', size: 10 };
+        c.alignment = { vertical: 'middle', horizontal: (key === '#' || key === '完成时限' || key === '@date' || key === '完成状态') ? 'center' : 'left', wrapText: true };
+        c.border = BORDER;
+        if (key === '指标金额' && typeof v === 'number') c.numFmt = '#,##0.##';
+        if (v !== null && v !== '') {
+          const longest = String(v).split('\n').reduce((m, s) => Math.max(m, textLen(s)), 0);
+          widths[ci] = Math.max(widths[ci], longest);
+        }
+      });
+    }
+    if (span > 1) allCols.forEach(([key], ci) => { if (goalKeys.has(key) || key === '#') ws.mergeCells(r, ci + 1, r + span - 1, ci + 1); });
+    r += span;
+  });
+
+  allCols.forEach(([key, label], ci) => {
+    const cap = WIDE.has(label) ? 46 : 22;
+    ws.getColumn(ci + 1).width = Math.min(cap, Math.max(6, widths[ci] + 2));
+  });
+  ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  ws.pageSetup.printTitlesRow = '3:3';
+}
+
+function addSummary(wb, year, byDept) {
+  const ws = wb.addWorksheet('汇总', { views: [{ state: 'frozen', ySplit: 2 }] });
+  ws.mergeCells(1, 1, 1, 5);
+  ws.getCell(1, 1).value = `${year}年度 各部门年度目标汇总`;
+  ws.getCell(1, 1).font = { name: '微软雅黑', size: 14, bold: true };
+  const heads = ['部门', '入口类型', '业务目标', '管理目标', '合计'];
+  heads.forEach((h, i) => { const c = ws.getCell(2, i + 1); c.value = h; c.font = { name: '微软雅黑', size: 10, bold: true };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EEF9' } }; c.border = BORDER; c.alignment = { horizontal: 'center' }; });
+  let r = 3;
+  for (const [dept, goals] of byDept) {
+    const biz = goals.filter(g => g['分类'] === '业务目标').length, mgt = goals.filter(g => g['分类'] === '管理目标').length;
+    [dept, entryOf(dept), biz, mgt, goals.length].forEach((v, i) => { const c = ws.getCell(r, i + 1); c.value = v;
+      c.font = { name: '微软雅黑', size: 10 }; c.border = BORDER; c.alignment = { horizontal: i < 2 ? 'left' : 'center' }; });
+    r++;
+  }
+  [22, 14, 10, 10, 10].forEach((w, i) => ws.getColumn(i + 1).width = w);
+}
+
+/* ---------- 导出 ---------- */
+async function run() {
+  const year = $('year').value, deptSel = $('dept').value, fmt = document.querySelector('input[name=fmt]:checked').value;
+  const incCancel = $('incCancel').checked;
+  $('btn').disabled = true; $('log').innerHTML = '';
+  try {
+    log('正在读取记录…');
+    const all = await readAll();
+    let list = all.filter(g => g['年度'] === year && (incCancel || g['完成状态'] !== '已取消'));
+    if (deptSel) list = list.filter(g => g['部门'] === deptSel);
+    if (!list.length) { log('没有符合条件的目标：请检查年度和部门，或这个部门还没有提交。', 'warn'); return; }
+
+    const order = [...ENTRY['项目部入口'], ...ENTRY['职能部门入口'], ...ENTRY['市场部入口']];
+    const byDept = new Map();
+    [...new Set(list.map(g => g['部门'] || '未选部门'))]
+      .sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99))
+      .forEach(d => byDept.set(d, sortGoals(list.filter(g => (g['部门'] || '未选部门') === d))));
+
+    const wb = new ExcelJS.Workbook();
+    wb.creator = '部门目标导出插件';
+    if (!deptSel && byDept.size > 1) addSummary(wb, year, byDept);
+    for (const [dept, goals] of byDept) { addSheet(wb, year, dept, goals, fmt); log(`✓ ${dept}：${goals.length} 条`); }
+
+    const buf = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const name = `${year}年度-${deptSel || '全部部门'}-部门目标.xlsx`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+    log(`已生成「${name}」，共 ${list.length} 条目标。如果没有弹出下载，请告诉我。`, 'ok');
+  } catch (e) {
+    log('导出失败：' + (e.message || e), 'warn');
+  } finally {
+    $('btn').disabled = false;
+  }
+}
+
+/* ---------- 启动 ---------- */
+(async () => {
+  try {
+    const metas = await bitable.base.getTableMetaList();
+    const meta = metas.find(m => m.name === TABLE_NAME);
+    if (!meta) { log(`没有找到数据表「${TABLE_NAME}」，请在人力资源数智化共享平台中打开本插件。`, 'warn'); $('btn').disabled = true; return; }
+    table = await bitable.base.getTableById(meta.id);
+    const fields = await table.getFieldMetaList();
+    fields.forEach(f => { fieldByName[f.name] = f.id; fieldType[f.id] = f.type; });
+    const missing = NEED.filter(n => !fieldByName[n]);
+    if (missing.length) log('提示：表中缺少字段 ' + missing.join('、') + '，这些列会留空。', 'warn');
+
+    const yearField = fields.find(f => f.name === '年度');
+    const years = (yearField && yearField.property && yearField.property.options || []).map(o => o.name);
+    (years.length ? years : ['2027']).forEach(y => $('year').add(new Option(y, y)));
+    $('year').value = years.includes('2027') ? '2027' : (years[0] || '2027');
+
+    $('dept').add(new Option('全部部门（每个部门一个工作表 + 汇总）', ''));
+    Object.entries(ENTRY).forEach(([k, ds]) => {
+      const og = document.createElement('optgroup'); og.label = k;
+      ds.forEach(d => og.appendChild(new Option(d, d))); $('dept').appendChild(og);
+    });
+  } catch (e) {
+    log('初始化失败：' + (e.message || e) + '\n请确认是在飞书多维表格的插件面板中打开。', 'warn');
+  }
+  $('btn').onclick = run;
+})();
+</script>
+</body>
+</html>
