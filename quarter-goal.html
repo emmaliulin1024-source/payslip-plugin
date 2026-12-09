@@ -1045,11 +1045,17 @@ async function initWeek() {
     } catch { /* 用备用选项 */ }
   }
 }
+/* 周分：表里的公式刚写完时可能还没算出来，插件自己按同样规则算一遍（质量分有了就以插件算的为准） */
+function wsScore(f) {
+  const q = num(f[WSF.quality]) || 0, planN = num(f[WSF.planN]) || 0, doneN = num(f[WSF.doneN]) || 0, rate = planN ? doneN / planN : 0;
+  const sug = !planN ? 0 : rate < 0.5 ? 1 : rate <= 0.7 ? 2 : rate <= 0.9 ? 3 : rate <= 1 ? 4 : 5, adj = num(f[WSF.adjQty]), qty = adj ?? sug;
+  return q > 0 && qty > 0 ? Math.round((qty + q) / 2 * 100) / 100 : (num(f[WSF.score]) || 0);
+}
 function parseWs(r) {
   const f = r.fields || r.f || {};
   return { id: r.recordId || r.id, year: text(f[WSF.year]), name: text(f[WSF.name]).trim(), emp: users(f[WSF.emp])[0] || null, rater: users(f[WSF.rater])[0] || null,
     dept: text(f[WSF.dept]).trim(), start: num(f[WSF.start]), itemIds: linkIds(f[WSF.items]), planN: num(f[WSF.planN]) || 0, doneN: num(f[WSF.doneN]) || 0,
-    score: num(f[WSF.score]) || 0, status: text(f[WSF.status]), khIds: linkIds(f[WSF.kh]), leave: !!f[WSF.leave], quality: num(f[WSF.quality]), adjQty: num(f[WSF.adjQty]),
+    score: wsScore(f), status: text(f[WSF.status]), khIds: linkIds(f[WSF.kh]), leave: !!f[WSF.leave], quality: num(f[WSF.quality]), adjQty: num(f[WSF.adjQty]),
     adjReason: text(f[WSF.adjReason]), backNote: text(f[WSF.backNote]).trim(), analysis: text(f[WSF.analysis]), advice: text(f[WSF.advice]), nextOk: text(f[WSF.nextOk]), nextPlan: text(f[WSF.nextPlan]),
     ...Object.fromEntries(SUMMARY.map(([k]) => [k, text(f[WSF[k]])])), ...Object.fromEntries(FEEDBACK.map(([k]) => [k, text(f[WSF[k]])])) };
 }
