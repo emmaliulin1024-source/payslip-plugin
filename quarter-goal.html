@@ -142,6 +142,8 @@
   </div>
   </div>
   <div id="viewRev" style="display:none"></div>
+  <div id="viewWeek" style="display:none"></div>
+  <div id="viewWRate" style="display:none"></div>
   <div id="viewDept" style="display:none"></div>
   <div id="viewHr" style="display:none"></div>
 </div>
@@ -392,7 +394,7 @@ async function reload() {
       reviewer: users(r.f[F.QG.reviewer])[0] || null, reviewComment: text(r.f[F.QG.reviewComment]).trim(), resultReview: text(r.f[F.QG.resultReview]),
     }));
     if (person.noRow) await resolveNoRow();
-    await loadMyDepts();
+    await Promise.all([loadMyDepts(), loadWeeks()]);
     if (person.noRow && myDepts.length) { const b = $('info').querySelector('b'); if (b) b.textContent = `你不在季度目标考核名单里（管理层按月目标考核）。这里处理下属的评价和复核，并填报 ${myDepts.join('、')} 的部门年度目标。`; }
     render();
   } catch (e) {
@@ -434,6 +436,8 @@ function render() {
   const rl = revList(), vl = reviewList(), todo = pendConfirm(rl).length + pendRate(rl).length + pendRvGoal(vl).length + pendRvRes(vl).length;
   const modes = person.noRow ? [] : [['my', '🙋 我的目标', 0]];
   if (rl.length || vl.length || isAdmin || person.noRow) modes.push(['rev', '📝 待我处理', todo]);
+  if (!person.noRow) modes.splice(1, 0, ['week', '📅 周目标', 0]);
+  if (isAdmin || rateWeeks().length) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
   if (myDepts.length) modes.push(['dept', '🏢 部门年度目标', 0]);
   if (isAdmin) modes.push(['hr', '🔒 人力管理', 0]);
   if (!modes.some(m => m[0] === mode)) mode = modes[0]?.[0] || 'my';
@@ -444,10 +448,14 @@ function render() {
   $('viewRev').style.display = mode === 'rev' ? '' : 'none';
   $('viewHr').style.display = mode === 'hr' ? '' : 'none';
   $('viewDept').style.display = mode === 'dept' ? '' : 'none';
+  $('viewWeek').style.display = mode === 'week' ? '' : 'none';
+  $('viewWRate').style.display = mode === 'wrate' ? '' : 'none';
   if (mode === 'my') { renderDG(); renderTabs(); renderQG(); renderDrafts(); }
   if (mode === 'rev') renderRev();
   if (mode === 'hr') renderHr();
   if (mode === 'dept') renderDept();
+  if (mode === 'week') renderWeek();
+  if (mode === 'wrate') renderWRate();
 }
 
 function renderDG() {
@@ -849,6 +857,351 @@ async function doUpdate(ids, fields, okText, btn) {
   } catch (e) { if (btn) btn.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
 }
 
+/* ===== 周目标 / 周评分 ===== */
+const WT = { WS: 'tblHlhOoM06vkIg0', WI: 'tbl9WpXxFrb38cKk', SET: 'tblwXqUv09zUMqhR' };
+const WSF = { title: 'fldrwxSy7Y', year: 'fldMDgDBEA', name: 'fldXvN8gIh', emp: 'fldQuv28zN', rater: 'fldSZHjorG', dept: 'fldFOC6jc0', start: 'fldWQnDYTT',
+  items: 'fldf0dbvGp', planN: 'fldYQOFOtP', doneN: 'fldqWLLwfT', score: 'fldpKNYow9', status: 'fldK9a8d44', kh: 'fld7ctWgdA',
+  highlight: 'fldDRAcRx6', missReason: 'fld05DlElw', remedy: 'fldqZIy9lW', issue: 'fldPNVTRZR', issueCause: 'fld0IkOl8w', improve: 'fldysQukbM',
+  analysis: 'fldbLEhd4r', advice: 'fldckjqwd2', adjQty: 'fldJ68CP0j', adjReason: 'fldOHrrd8l', quality: 'fld3Pu6mtz',
+  fb1: 'fld30PNsko', fb2: 'fldONlGZw5', fb3: 'fldUkLKb3S', nextOk: 'fldCC92ku5', nextPlan: 'fldnYqu1eC', leave: 'fldxnOX6ex' };
+const WIF = { content: 'fldE2BCnUH', cat: 'fldw4pfgKs', deadline: 'fld9JmmMHn', diff: 'fldI8JFboa', type: 'fldkYrTaoR', done: 'fld1obnmb1', note: 'fldFNhc9po',
+  week: 'fldL8hWRzt', dg: 'fldgN9xHMT', qg: 'fldgWGu7fT', emp: 'flddNOa3ad', rater: 'fld7ptcOTi' };
+const W_OPT = {
+  [WSF.year]: { 2027: 'optlIh6AHD', 2028: 'optU3WpjNn', 2029: 'optW8mnJM8', 2030: 'optQeWTWDB', 2031: 'optIQ0yAuY', 2032: 'optGQOl9CX' },
+  [WSF.analysis]: { 接受并建议: 'optP5ImZVO', 不接受并建议: 'optH4HENjn' },
+  [WSF.nextOk]: { 合理: 'optxcOZjuy', 需调整: 'opthBft9Ay' },
+  [WIF.diff]: { 普通: 'optkcDh2T8', 较难: 'optSzCBe7V' },
+  [WIF.type]: { 计划内: 'optnwPS2MS', 计划外完成: 'optHO1UZOW' },
+};
+const SUMMARY = [['highlight', '本周亮点及总结复盘', '如有'], ['missReason', '未完成目标原因分析', '主观原因、客观原因'], ['remedy', '弥补及调整方案', ''],
+  ['issue', '问题描述', '问题总结复盘（如有）'], ['issueCause', '问题原因分析', '主观原因、客观原因'], ['improve', '改善措施', 'KEEP / IMPROVE / STOP / START']];
+const FEEDBACK = [['fb1', '正面反馈辅导'], ['fb2', '修正性反馈辅导'], ['fb3', '技能培训辅导']];
+const DAY = 86400000;
+
+let wsTbl = null, wiTbl = null, wsAll = [], wiCache = new Map(), wOpt = {}, catOpts = [], weekReady = false;
+let firstMon = {}, statEnd = {}, wSel = null, wOpen = null, wrFilter = 'todo', hrWeek = null, wNewType = '计划内';
+
+const wSelOpt = (fid, name) => { const id = wOpt[fid]?.[name] || W_OPT[fid]?.[name]; return id ? { id, text: String(name) } : null; };
+const dayStart = ts => { const d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+const addDays = (ts, n) => { const d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime(); };
+function defaultFirstMon(y) { const j4 = new Date(+y, 0, 4); return addDays(j4.getTime(), -((j4.getDay() + 6) % 7)); }
+const fmOf = y => firstMon[y] || defaultFirstMon(y);
+const weekStartOf = (y, n) => addDays(fmOf(y), (n - 1) * 7);
+const seqOf = (y, ts) => Math.floor(Math.round((dayStart(ts) - fmOf(y)) / DAY) / 7) + 1;
+const curSeq = y => seqOf(y, Date.now());
+const qOfSeq = n => n <= 13 ? 'Q1' : n <= 26 ? 'Q2' : n <= 39 ? 'Q3' : 'Q4';
+const maxSeq = y => { const e = statEnd[y]; return e ? seqOf(y, e) : 52; };
+const wLabel = (y, n) => { const s = weekStartOf(y, n), e = addDays(s, 6); return `W${pad(n)}（${pad(new Date(s).getMonth() + 1)}.${pad(new Date(s).getDate())}–${pad(new Date(e).getMonth() + 1)}.${pad(new Date(e).getDate())}）`; };
+const relName = (y, n) => { const c = curSeq(y); return n === c ? '本周' : n === c + 1 ? '下周' : n === c - 1 ? '上周' : ''; };
+
+async function initWeek() {
+  if (weekReady) return;
+  weekReady = true;
+  try { wsTbl = await bitable.base.getTableById(WT.WS); } catch { wsTbl = null; }
+  try { wiTbl = await bitable.base.getTableById(WT.WI); } catch { wiTbl = null; }
+  try {
+    const t = await bitable.base.getTableById(WT.SET), res = await t.getRecords({ pageSize: 50 });
+    for (const r of res.records || []) { const y = text(r.fields['fldOKJY2XE']).trim(), f = num(r.fields['fldTbvW3Vy']), e = num(r.fields['fldhz35xwf']); if (y && f) firstMon[y] = dayStart(f); if (y && e) statEnd[y] = dayStart(e); }
+  } catch { /* 读不到年度设置，用默认（含 1 月 4 日的那周为第一周） */ }
+  for (const [t, key] of [[wsTbl, 'WS'], [wiTbl, 'WI']]) {
+    if (!t) continue;
+    try {
+      for (const m of await t.getFieldMetaList()) {
+        if (m.property?.options) wOpt[m.id] = Object.fromEntries(m.property.options.map(o => [o.name, o.id]));
+        if (key === 'WI' && m.name === '员工') WIF.emp = m.id;
+        if (key === 'WI' && m.name === '评价人') WIF.rater = m.id;
+        if (key === 'WI' && m.id === WIF.cat) catOpts = (m.property?.options || []).map(o => o.name);
+      }
+    } catch { /* 用备用选项 */ }
+  }
+}
+function parseWs(r) {
+  const f = r.fields || r.f || {};
+  return { id: r.recordId || r.id, year: text(f[WSF.year]), name: text(f[WSF.name]).trim(), emp: users(f[WSF.emp])[0] || null, rater: users(f[WSF.rater])[0] || null,
+    dept: text(f[WSF.dept]).trim(), start: num(f[WSF.start]), itemIds: linkIds(f[WSF.items]), planN: num(f[WSF.planN]) || 0, doneN: num(f[WSF.doneN]) || 0,
+    score: num(f[WSF.score]) || 0, status: text(f[WSF.status]), khIds: linkIds(f[WSF.kh]), leave: !!f[WSF.leave], quality: num(f[WSF.quality]), adjQty: num(f[WSF.adjQty]),
+    adjReason: text(f[WSF.adjReason]), analysis: text(f[WSF.analysis]), advice: text(f[WSF.advice]), nextOk: text(f[WSF.nextOk]), nextPlan: text(f[WSF.nextPlan]),
+    ...Object.fromEntries(SUMMARY.map(([k]) => [k, text(f[WSF[k]])])), ...Object.fromEntries(FEEDBACK.map(([k]) => [k, text(f[WSF[k]])])) };
+}
+function parseWi(id, f) {
+  return { id, content: text(f[WIF.content]).trim(), cat: text(f[WIF.cat]), deadline: num(f[WIF.deadline]), diff: text(f[WIF.diff]) || '普通', type: text(f[WIF.type]) || '计划内',
+    done: !!f[WIF.done], note: text(f[WIF.note]), qgIds: linkIds(f[WIF.qg]), dgIds: linkIds(f[WIF.dg]) };
+}
+async function loadWeeks() {
+  await initWeek();
+  wsAll = [];
+  if (!wsTbl) return;
+  try {
+    let pageToken;
+    do {
+      const res = await wsTbl.getRecords({ pageSize: 5000, pageToken });
+      for (const r of res.records || []) wsAll.push(parseWs(r));
+      pageToken = res.hasMore ? res.pageToken : undefined;
+    } while (pageToken);
+  } catch { wsAll = []; }
+  for (const w of wsAll) { if (w.start) w.seq = seqOf(w.year || year, w.start); }
+}
+async function loadItems(ids) {
+  const need = ids.filter(id => !wiCache.has(id));
+  if (need.length && wiTbl) {
+    if (typeof wiTbl.getRecordById === 'function') {
+      await Promise.all(need.map(async id => { try { const r = await wiTbl.getRecordById(id); wiCache.set(id, parseWi(id, r.fields || r)); } catch { /* 读不到 */ } }));
+    } else {
+      const res = await wiTbl.getRecords({ pageSize: 5000 });
+      for (const r of res.records || []) wiCache.set(r.recordId, parseWi(r.recordId, r.fields));
+    }
+  }
+  return ids.map(id => wiCache.get(id)).filter(Boolean);
+}
+function calc(items, leave) {
+  const plan = items.filter(i => i.type === '计划内'), planN = plan.length;
+  const doneN = plan.filter(i => i.done).length + items.filter(i => i.type === '计划外完成').length;
+  const hardN = plan.filter(i => i.diff === '较难').length, rate = planN ? doneN / planN : 0;
+  const sug = !planN ? 0 : rate < 0.5 ? 1 : rate <= 0.7 ? 2 : rate <= 0.9 ? 3 : rate <= 1 ? 4 : 5;
+  return { planN, doneN, hardN, rate, hardRate: planN ? hardN / planN : 0, sug, leave };
+}
+const myWeeks = () => person?.emp ? wsAll.filter(w => w.year === year && w.emp && w.emp.id === person.emp.id) : wsAll.filter(w => w.year === year && person && w.khIds.includes(person.id));
+const rateWeeks = () => wsAll.filter(w => w.year === year && (isAdmin || (person?.emp && w.rater && w.rater.id === person.emp.id)) && !(person?.emp && w.emp && w.emp.id === person.emp.id && !isAdmin));
+const scored = w => w.leave || w.score > 0;
+const weekEnded = w => w.start && Date.now() >= addDays(w.start, 4);   // 周五起可以打分
+const overdue = w => !scored(w) && w.seq && curSeq(w.year || year) - w.seq >= 2;
+const pendRateW = () => rateWeeks().filter(w => !scored(w) && weekEnded(w) && w.seq <= maxSeq(year) && (isAdmin ? w.rater && person?.emp && w.rater.id === person.emp.id : true));
+function myCats() {
+  const d = person?.dept || '';
+  const mine = catOpts.filter(o => { const p = o.split('｜')[0].replace(/部$/, ''); return p && d.startsWith(p); });
+  return mine;
+}
+function wsFieldsFor(p, n) {
+  const f = { [WSF.title]: seg(`${p.name} ${year} W${pad(n)}`), [WSF.name]: seg(p.name), [WSF.dept]: seg(p.dept || ''), [WSF.start]: weekStartOf(year, n) };
+  const y = wSelOpt(WSF.year, year); if (y) f[WSF.year] = y;
+  if (p.emp) f[WSF.emp] = [{ id: p.emp.id }];
+  if (p.rater) f[WSF.rater] = [{ id: p.rater.id }];
+  if (p.id) f[WSF.kh] = { recordIds: [p.id], tableId: T.KH };
+  return f;
+}
+async function ensureWeek(n) {
+  let w = myWeeks().find(x => x.seq === n);
+  if (w) return w;
+  const ids = await wsTbl.addRecords([{ fields: wsFieldsFor(person, n) }]);
+  await loadWeeks();
+  w = myWeeks().find(x => x.seq === n) || wsAll.find(x => x.id === ids?.[0]);
+  if (!w) throw new Error('建周记录后没有读到，请刷新再试');
+  return w;
+}
+
+/* ---- 员工：📅 周目标 ---- */
+async function renderWeek() {
+  const V = $('viewWeek');
+  if (!wsTbl || !wiTbl) { V.innerHTML = '<div class="card"><div class="empty">打不开周目标表，可能是还没有开权限，请联系人力。</div></div>'; return; }
+  const c = curSeq(year), maxN = Math.min(maxSeq(year), Math.max(1, c + 1));
+  if (wSel === null || wSel > maxN) wSel = Math.min(Math.max(c, 1), maxN);
+  const n = wSel, w = myWeeks().find(x => x.seq === n), items = w ? await loadItems(w.itemIds) : [];
+  const locked = w && scored(w), started = Date.now() >= weekStartOf(year, n), pastMon = Date.now() >= addDays(weekStartOf(year, n), 1);
+  const st = calc(items, w?.leave), plan = items.filter(i => i.type === '计划内'), extra = items.filter(i => i.type === '计划外完成');
+  const opts = []; for (let i = maxN; i >= 1; i--) opts.push(i);
+  const qgOpts = qgAll.filter(r => r.year === year && isMine(r) && r.q === qOfSeq(n) && !['退回修改', '草稿'].includes(r.status));
+  const qgName = id => qgAll.find(r => r.id === id)?.content || '';
+  const cats = myCats();
+  let h = `<div class="card"><div class="row"><label>周次</label><select id="wkSel">${opts.map(i => `<option value="${i}" ${i === n ? 'selected' : ''}>${wLabel(year, i)}${relName(year, i) ? ' · ' + relName(year, i) : ''}</option>`).join('')}</select>
+      <span class="tag tg-grey">${qOfSeq(n)}</span>${w ? `<span class="tag ${locked ? 'tg-green' : 'tg-blue'}">${locked ? (w.leave ? '本周不计（休假）' : '已评分') : '待评分'}</span>` : ''}</div>
+    <div class="hint" style="margin-top:6px">每周一前填好本周计划；周五前勾选完成情况、补充计划外完成的工作并写总结；评价人 3 天内打分。打完分后这一周就不能再改了。</div>
+    ${!plan.length && pastMon && !locked && !w?.leave ? `<div class="cmt">这一周还没有计划内目标，计划应在周一前填好。</div>` : ''}</div>`;
+  if (locked) {
+    const qty = w.adjQty ?? st.sug;
+    h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#34c724"></span>⭐ 评价人打分</div>
+      ${w.leave ? '<div class="empty">本周休假，不计入平均分。</div>' : `<div class="stat"><div class="st-g"><b>${w.score.toFixed(2)}</b><small>周分</small></div><div class="st-o"><b>${qty}</b><small>数量分</small></div><div class="st-p"><b>${w.quality ?? '—'}</b><small>质量分</small></div><div class="st-r"><b>${Math.round(st.rate * 100)}%</b><small>完成率</small></div></div>
+      ${w.adjQty !== null && w.adjQty !== st.sug ? `<div class="hint">数量分由评价人调整：${esc(w.adjReason)}</div>` : ''}
+      <div class="done">${w.analysis ? `<b>主管分析：</b>${esc(w.analysis)}　` : ''}${w.advice ? esc(w.advice) : ''}${FEEDBACK.map(([k, l]) => w[k] ? `<br><b>${l}：</b>${esc(w[k])}` : '').join('')}
+      ${w.nextOk ? `<br><b>下周目标：</b>${esc(w.nextOk)}${w.nextPlan ? '，' + esc(w.nextPlan) : ''}` : ''}</div>`}</div>`;
+  }
+  const itemRow = (it, editable) => `<div class="goal ${it.done || it.type === '计划外完成' ? 's-green' : 'g-blue'}">
+      <div class="row" style="align-items:flex-start">${it.type === '计划内' ? `<label style="margin-top:2px"><input type="checkbox" data-wdone="${it.id}" ${it.done ? 'checked' : ''} ${editable && started ? '' : 'disabled'}></label>` : '<span class="tag tg-green">计划外完成</span>'}
+        <div style="flex:1"><div class="t">${esc(it.content)}</div>
+        <div class="m">${it.cat ? `<span class="tag tg-purple">${esc(it.cat)}</span>` : ''}${it.diff === '较难' ? '<span class="tag tg-orange">较难</span>' : ''}${it.deadline ? '截止 ' + esc(fmtDate(it.deadline)) : ''}${it.qgIds.length ? '<br>季度目标：' + esc(qgName(it.qgIds[0])) : ''}</div>
+        ${it.type === '计划内' && !it.done && started ? (editable ? `<input type="text" data-wnote="${it.id}" value="${esc(it.note)}" placeholder="未完成时写一下进展到哪一步" style="margin-top:6px;width:100%">` : (it.note ? `<div class="hint">未完成说明：${esc(it.note)}</div>` : '')) : ''}</div>
+        ${editable ? `<button class="link del" data-wdel="${it.id}">删除</button>` : ''}</div></div>`;
+  h += `<div class="card"><div class="sec-title"><span class="bar"></span>📋 计划内目标 <span class="cnt">${plan.length}</span>
+      <span class="hint" style="margin-left:auto">较难 ${st.hardN} 条（${Math.round(st.hardRate * 100)}%，标准约 20%）</span></div>
+    ${plan.length ? plan.map(it => itemRow(it, !locked)).join('') : '<div class="empty">还没有计划内目标</div>'}
+    ${extra.length ? `<div class="grp">计划外完成</div>${extra.map(it => itemRow(it, !locked)).join('')}` : ''}`;
+  if (!locked) {
+    h += `<div class="draft" style="margin-top:10px"><div class="row"><label><input type="radio" name="wtype" value="计划内" ${wNewType === '计划内' ? 'checked' : ''}> 计划内目标</label>
+        <label><input type="radio" name="wtype" value="计划外完成" ${wNewType === '计划外完成' ? 'checked' : ''}> 计划外完成的工作</label></div>
+      <div class="f"><small>目标内容 *</small><input type="text" id="wiC" placeholder="一条写一行，写清数量、标准"></div>
+      <div class="row">${cats.length ? `<div class="f"><small>分类</small><select id="wiCat">${optList(cats, '')}</select></div>` : ''}
+        ${wNewType === '计划内' ? `<div class="f"><small>难度</small><select id="wiD"><option>普通</option><option>较难</option></select></div>
+        <div class="f"><small>截止时间</small><input type="date" id="wiDl" value="${isoDate(addDays(weekStartOf(year, n), 4))}"></div>` : ''}</div>
+      <div class="f"><small>对应季度目标（可选）</small><select id="wiQ"><option value="">不关联</option>${qgOpts.map(r => `<option value="${r.id}">${esc(r.content)}</option>`).join('')}</select></div>
+      ${!qgOpts.length ? `<div class="hint">${qOfSeq(n)} 还没有已提交的季度目标可以关联。</div>` : ''}
+      <div class="actions"><button class="btn pri" id="wiAdd">添加</button></div></div>`;
+  }
+  h += `</div>`;
+  if (started) {
+    h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#ff8800"></span>📝 本周总结</div>
+      <div class="stat"><div class="st-o"><b>${st.planN}</b><small>计划条数</small></div><div class="st-g"><b>${st.doneN}</b><small>完成条数</small></div>
+      <div class="st-p"><b>${Math.round(st.rate * 100)}%</b><small>完成率</small></div><div class="st-r"><b>${st.sug || '—'}</b><small>建议数量分</small></div></div>
+      ${SUMMARY.map(([k, l, ph]) => `<div class="f" style="margin-top:10px"><small>${l}</small>${locked ? `<div class="m">${esc(w?.[k] || '—')}</div>` : `<textarea data-wsum="${k}" placeholder="${ph}">${esc(w?.[k] || '')}</textarea>`}</div>`).join('')}
+      ${locked ? '' : `<div class="row" style="margin-top:10px"><label><input type="checkbox" id="wLeave" ${w?.leave ? 'checked' : ''}> 本周休假（仅限休假，勾选后本周不计入平均分）</label></div>
+      <div class="actions"><button class="btn pri" id="wSave">保存总结</button></div>`}</div>`;
+  }
+  V.innerHTML = h;
+  $('wkSel').onchange = () => { wSel = +$('wkSel').value; renderWeek(); };
+  V.querySelectorAll('input[name=wtype]').forEach(r => r.onchange = () => { wNewType = r.value; renderWeek(); });
+  const add = $('wiAdd'); if (add) add.onclick = async () => {
+    const content = $('wiC').value.trim(); if (!content) { toast('请填写目标内容', 'err'); return; }
+    add.disabled = true;
+    try {
+      const wk = await ensureWeek(n), qid = $('wiQ').value, qg = qgAll.find(r => r.id === qid);
+      const f = { [WIF.content]: seg(content), [WIF.type]: wSelOpt(WIF.type, wNewType), [WIF.week]: { recordIds: [wk.id], tableId: WT.WS } };
+      if (wNewType === '计划外完成') f[WIF.done] = true;
+      else { f[WIF.diff] = wSelOpt(WIF.diff, $('wiD').value); const dl = fromIso($('wiDl').value); if (dl) f[WIF.deadline] = dl; }
+      const cat = $('wiCat')?.value; if (cat) f[WIF.cat] = wSelOpt(WIF.cat, cat);
+      if (qg) { f[WIF.qg] = { recordIds: [qg.id], tableId: T.QG }; if (qg.dgIds.length) f[WIF.dg] = { recordIds: qg.dgIds, tableId: T.DG }; }
+      if (WIF.emp && person.emp) f[WIF.emp] = [{ id: person.emp.id }];
+      if (WIF.rater && person.rater) f[WIF.rater] = [{ id: person.rater.id }];
+      for (const k of Object.keys(f)) if (f[k] === null) delete f[k];
+      await wiTbl.addRecords([{ fields: f }]);
+      toast('已添加', 'ok'); await loadWeeks(); renderWeek();
+    } catch (e) { add.disabled = false; toast('添加失败：' + permHint(e), 'err', 0); }
+  };
+  V.querySelectorAll('[data-wdone]').forEach(cb => cb.onchange = async () => {
+    try { await wiSet(cb.dataset.wdone, { [WIF.done]: cb.checked }); wiCache.get(cb.dataset.wdone).done = cb.checked; renderWeek(); }
+    catch (e) { toast('保存失败：' + permHint(e), 'err', 0); }
+  });
+  V.querySelectorAll('[data-wnote]').forEach(inp => inp.onchange = async () => {
+    try { await wiSet(inp.dataset.wnote, { [WIF.note]: seg(inp.value.trim()) }); wiCache.get(inp.dataset.wnote).note = inp.value.trim(); toast('已保存', 'ok', 1500); }
+    catch (e) { toast('保存失败：' + permHint(e), 'err', 0); }
+  });
+  V.querySelectorAll('[data-wdel]').forEach(b => b.onclick = () => armThen(b, '确认删除？', async () => {
+    try {
+      if (typeof wiTbl.deleteRecord === 'function') await wiTbl.deleteRecord(b.dataset.wdel); else await wiTbl.deleteRecords([b.dataset.wdel]);
+      wiCache.delete(b.dataset.wdel); toast('已删除', 'ok'); await loadWeeks(); renderWeek();
+    } catch (e) { toast('删除失败：' + permHint(e), 'err', 0); }
+  }));
+  const sv = $('wSave'); if (sv) sv.onclick = async () => {
+    sv.disabled = true;
+    try {
+      const wk = await ensureWeek(n), f = {};
+      V.querySelectorAll('[data-wsum]').forEach(t => f[WSF[t.dataset.wsum]] = seg(t.value.trim()));
+      f[WSF.leave] = $('wLeave').checked;
+      await wsSet(wk.id, f); toast('总结已保存', 'ok'); await loadWeeks(); renderWeek();
+    } catch (e) { sv.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
+  };
+}
+async function wiSet(id, fields) { if (typeof wiTbl.setRecords === 'function') await wiTbl.setRecords([{ recordId: id, fields }]); else await wiTbl.setRecord(id, { fields }); }
+async function wsSet(id, fields) { if (typeof wsTbl.setRecords === 'function') await wsTbl.setRecords([{ recordId: id, fields }]); else await wsTbl.setRecord(id, { fields }); }
+
+/* ---- 评价人：🗓️ 周评分 ---- */
+async function renderWRate() {
+  const V = $('viewWRate'), all = rateWeeks().filter(w => w.seq && w.seq <= maxSeq(year));
+  const mine = isAdmin ? all.filter(w => person?.emp && w.rater && w.rater.id === person.emp.id) : all;
+  const todo = mine.filter(w => !scored(w) && weekEnded(w)), late = todo.filter(overdue), done = mine.filter(scored).sort((a, b) => b.seq - a.seq);
+  const list = wrFilter === 'todo' ? todo.sort((a, b) => a.seq - b.seq) : done.slice(0, 60);
+  let h = `<div class="card"><div class="chips"><button class="${wrFilter === 'todo' ? 'on' : ''}" data-wrf="todo">待打分 (${todo.length})</button><button class="${wrFilter === 'done' ? 'on' : ''}" data-wrf="done">已打分 (${done.length})</button></div>
+    ${late.length ? `<div class="cmt">有 ${late.length} 条已超过 1 周没打分，请尽快补评。</div>` : ''}
+    <div class="hint">员工周五提交后，请在 3 天内（最晚下周一）打分。打分前也请看一下他下周的计划是否合理。</div>
+    ${isAdmin ? '<div class="admin">你是管理员：这里只显示你本人作为评价人的记录；全员情况看「🔒 人力管理」。</div>' : ''}</div>`;
+  if (!list.length) h += `<div class="card"><div class="empty">${wrFilter === 'todo' ? '没有待打分的周 👍' : '还没有打过分'}</div></div>`;
+  for (const w of list) {
+    const open = wOpen === w.id;
+    h += `<div class="card"><div class="person-hd"><span><span class="av">${esc(w.name.slice(-2))}</span>${esc(w.name)}　<span class="tag tg-grey">${wLabel(w.year || year, w.seq)}</span>${overdue(w) ? '<span class="tag tg-red">漏评超过1周</span>' : ''}${scored(w) ? `<span class="tag tg-green">${w.leave ? '本周不计' : '周分 ' + w.score.toFixed(2)}</span>` : ''}</span>
+      <button class="link" data-wopen="${w.id}">${open ? '收起' : scored(w) ? '查看/修改' : '打分'}</button></div>`;
+    if (open) h += await rateWeekHtml(w);
+    h += `</div>`;
+  }
+  V.innerHTML = h;
+  V.querySelectorAll('[data-wrf]').forEach(b => b.onclick = () => { wrFilter = b.dataset.wrf; wOpen = null; renderWRate(); });
+  V.querySelectorAll('[data-wopen]').forEach(b => b.onclick = () => { wOpen = wOpen === b.dataset.wopen ? null : b.dataset.wopen; renderWRate(); });
+  V.querySelectorAll('[data-wq]').forEach(b => b.onclick = () => { V.querySelectorAll('[data-wq]').forEach(x => x.classList.toggle('on', x === b)); $('wrQ').value = b.dataset.wq; updLow(); });
+  const updLow = () => { const q = +($('wrQ')?.value || 0), a = $('wrAdj')?.value, sug = +($('wrSug')?.value || 0), qty = a === '' || a === undefined ? sug : +a;
+    const low = (q && q < 3) || (qty && qty < 3); const el = $('wrLowHint'); if (el) el.style.display = low ? '' : 'none'; };
+  const adj = $('wrAdj'); if (adj) adj.oninput = updLow;
+  const go = $('wrGo'); if (go) { go.onclick = () => submitRate(go.dataset.id, go); updLow(); }
+}
+async function rateWeekHtml(w) {
+  const items = await loadItems(w.itemIds), st = calc(items, w.leave);
+  const next = wsAll.find(x => x.emp && w.emp && x.emp.id === w.emp.id && x.seq === w.seq + 1 && x.year === w.year);
+  const nextItems = next ? (await loadItems(next.itemIds)).filter(i => i.type === '计划内') : [], ns = calc(nextItems);
+  const plan = items.filter(i => i.type === '计划内'), extra = items.filter(i => i.type === '计划外完成');
+  const li = it => `<div class="m" style="margin:3px 0">${it.type === '计划外完成' ? '➕' : it.done ? '✅' : '⬜'} ${esc(it.content)}${it.diff === '较难' ? ' <span class="tag tg-orange">较难</span>' : ''}${it.cat ? ` <span class="tag tg-purple">${esc(it.cat)}</span>` : ''}${!it.done && it.note && it.type === '计划内' ? `<span class="hint">（${esc(it.note)}）</span>` : ''}</div>`;
+  const qv = w.quality ?? '';
+  return `<div class="stat" style="margin-top:8px"><div class="st-o"><b>${st.planN}</b><small>计划条数</small></div><div class="st-g"><b>${st.doneN}</b><small>完成条数（含计划外）</small></div>
+      <div class="st-p"><b>${Math.round(st.rate * 100)}%</b><small>完成率</small></div><div class="st-r"><b>${st.sug || '—'}</b><small>建议数量分</small></div></div>
+    <div class="grp">本周目标（较难 ${st.hardN} 条，${Math.round(st.hardRate * 100)}%）</div>${plan.length ? plan.map(li).join('') : '<div class="hint">没有计划内目标</div>'}
+    ${extra.length ? `<div class="grp">计划外完成</div>${extra.map(li).join('')}` : ''}
+    ${SUMMARY.some(([k]) => w[k]) ? `<div class="done">${SUMMARY.filter(([k]) => w[k]).map(([k, l]) => `<b>${l}：</b>${esc(w[k])}`).join('<br>')}</div>` : '<div class="hint" style="margin-top:6px">员工还没有写本周总结。</div>'}
+    <div class="grp">下周计划（${nextItems.length} 条，较难 ${Math.round(ns.hardRate * 100)}%）</div>${nextItems.length ? nextItems.map(li).join('') : '<div class="hint">下周计划还没填</div>'}
+    <div class="draft" style="margin-top:10px">
+      <label><input type="checkbox" id="wrLeave" ${w.leave ? 'checked' : ''}> 本周休假，不计分</label>
+      <input type="hidden" id="wrSug" value="${st.sug}">
+      <div class="f"><small>质量分 *（1 严重不合格 · 2 问题较多 · 3 基本达标 · 4 质量较高 · 5 质量卓越）</small>
+        <div class="chips" style="margin:0">${[1, 2, 3, 4, 5].map(i => `<button class="${+qv === i ? 'on' : ''}" data-wq="${i}">${i} 分</button>`).join('')}</div><input type="hidden" id="wrQ" value="${qv}"></div>
+      <div class="row"><div class="f"><small>数量分（默认 ${st.sug || '—'}，需要调整才填）</small><input type="number" id="wrAdj" min="1" max="5" value="${w.adjQty ?? ''}" style="width:110px"></div>
+        <div class="f" style="flex:1"><small>调整原因（改了数量分必填）</small><input type="text" id="wrAdjR" value="${esc(w.adjReason)}"></div></div>
+      ${!st.planN ? '<div class="hint">这周没有计划内目标，系统给不出数量分，请直接填数量分并写原因。</div>' : ''}
+      <div class="row"><div class="f"><small>主管分析</small><select id="wrAn">${optList(['接受并建议', '不接受并建议'], w.analysis)}</select></div>
+        <div class="f" style="flex:1"><small>主管建议</small><input type="text" id="wrAdv" value="${esc(w.advice)}"></div></div>
+      <div id="wrLowHint" class="cmt" style="display:none">有低于 3 分的项，下面三项辅导至少填一项。</div>
+      ${FEEDBACK.map(([k, l]) => `<div class="f"><small>${l}</small><textarea data-wfb="${k}" style="min-height:44px">${esc(w[k])}</textarea></div>`).join('')}
+      <div class="row"><div class="f"><small>下周目标是否合理</small><select id="wrNx">${optList(['合理', '需调整'], w.nextOk)}</select></div>
+        <div class="f" style="flex:1"><small>下周目标调整方案</small><input type="text" id="wrNxP" value="${esc(w.nextPlan)}"></div></div>
+      <div class="actions"><button class="btn pri" id="wrGo" data-id="${w.id}">${scored(w) ? '保存修改' : '提交打分'}</button></div></div>`;
+}
+async function submitRate(id, btn) {
+  const w = wsAll.find(x => x.id === id), leave = $('wrLeave').checked, q = +$('wrQ').value || 0, sug = +$('wrSug').value || 0;
+  const adjRaw = $('wrAdj').value.trim(), adj = adjRaw === '' ? null : +adjRaw, qty = adj ?? sug, reason = $('wrAdjR').value.trim();
+  const fb = {}; document.querySelectorAll('[data-wfb]').forEach(t => fb[t.dataset.wfb] = t.value.trim());
+  if (!leave) {
+    if (!q) { toast('请选择质量分', 'err'); return; }
+    if (adj !== null && (!Number.isInteger(adj) || adj < 1 || adj > 5)) { toast('数量分须是 1–5 的整数', 'err'); return; }
+    if (!qty) { toast('这周没有计划内目标，请直接填数量分', 'err'); return; }
+    if (adj !== null && adj !== sug && !reason) { toast('改了数量分，请写调整原因', 'err'); return; }
+    if ((q < 3 || qty < 3) && !fb.fb1 && !fb.fb2 && !fb.fb3) { toast('有低于 3 分的项，三项辅导至少填一项', 'err'); return; }
+  }
+  const f = { [WSF.leave]: leave, [WSF.quality]: q || null, [WSF.adjQty]: adj, [WSF.adjReason]: seg(reason), [WSF.advice]: seg($('wrAdv').value.trim()), [WSF.nextPlan]: seg($('wrNxP').value.trim()),
+    [WSF.analysis]: $('wrAn').value ? wSelOpt(WSF.analysis, $('wrAn').value) : null, [WSF.nextOk]: $('wrNx').value ? wSelOpt(WSF.nextOk, $('wrNx').value) : null };
+  for (const [k] of FEEDBACK) f[WSF[k]] = seg(fb[k]);
+  btn.disabled = true;
+  try {
+    await wsSet(id, f);
+    toast(leave ? '已标记本周不计' : `已打分：周分 ${((qty + q) / 2).toFixed(2)}`, 'ok'); wOpen = null; await loadWeeks(); render();
+  } catch (e) { btn.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
+}
+
+/* ---- 人力：周记录生成与监控 ---- */
+function hrWeekHtml() {
+  const c = curSeq(year), maxN = Math.min(maxSeq(year), Math.max(1, c + 1));
+  if (hrWeek === null || hrWeek > maxN) hrWeek = Math.min(Math.max(c, 1), maxN);
+  const people = khRows.filter(p => !hrDept || p.dept === hrDept);
+  const ofP = (p, n) => wsAll.find(w => w.year === year && w.seq === n && ((p.emp && w.emp && w.emp.id === p.emp.id) || w.khIds.includes(p.id)));
+  const missing = people.filter(p => !ofP(p, hrWeek));
+  const noPlan = people.filter(p => { const w = ofP(p, hrWeek); return !w?.leave && !(w?.planN > 0); });
+  const late = wsAll.filter(w => w.year === year && overdue(w) && w.seq <= maxSeq(year) && people.some(p => (p.emp && w.emp && p.emp.id === w.emp.id) || w.khIds.includes(p.id)));
+  const byRater = {}; for (const w of late) { const k = w.rater?.name || '未设置评价人'; (byRater[k] = byRater[k] || []).push(w); }
+  const opts = []; for (let i = maxN; i >= 1; i--) opts.push(i);
+  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#3370ff"></span>📅 周目标与周评分</div>
+    <div class="row"><label>周次</label><select id="hrWk">${opts.map(i => `<option value="${i}" ${i === hrWeek ? 'selected' : ''}>${wLabel(year, i)}${relName(year, i) ? ' · ' + relName(year, i) : ''}</option>`).join('')}</select></div>
+    <div class="stat" style="margin-top:10px"><div class="st-o"><b>${missing.length}</b><small>还没有周记录</small></div><div class="st-r"><b>${noPlan.length}</b><small>没填计划</small></div><div class="st-p"><b>${late.length}</b><small>漏评超过1周</small></div></div>
+    <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="btnGenWk" ${missing.length ? '' : 'disabled'}>生成 W${pad(hrWeek)} 的周记录（${missing.length} 人）</button></div>
+    <div class="hint">员工第一次在插件里填这周目标时会自动建记录；提前生成是为了让「没填计划」「漏评」能统计到所有人。</div>
+    ${noPlan.length ? `<div class="grp">W${pad(hrWeek)} 没填计划内目标（${noPlan.length}）</div><div class="m">${noPlan.map(p => esc(p.dept + '·' + p.name)).join('、')}</div>` : ''}
+    ${late.length ? `<div class="grp">漏评超过1周（按评价人）</div><table class="tbl"><tr><th>评价人</th><th>条数</th><th>明细</th></tr>${Object.entries(byRater).map(([k, arr]) => `<tr><td>${esc(k)}</td><td>${arr.length}</td><td>${arr.sort((a, b) => a.seq - b.seq).map(w => esc(w.name) + ' W' + pad(w.seq)).join('、')}</td></tr>`).join('')}</table>` : ''}</div>`;
+}
+function bindHrWeek() {
+  const s = $('hrWk'); if (!s) return;
+  s.onchange = () => { hrWeek = +s.value; renderHr(); };
+  const g = $('btnGenWk'); if (g) g.onclick = () => armThen(g, '确认生成？再点一次', async () => {
+    g.disabled = true;
+    try {
+      const people = khRows.filter(p => !hrDept || p.dept === hrDept);
+      const miss = people.filter(p => !wsAll.some(w => w.year === year && w.seq === hrWeek && ((p.emp && w.emp && w.emp.id === p.emp.id) || w.khIds.includes(p.id))));
+      const recs = miss.map(p => ({ fields: wsFieldsFor(p, hrWeek) }));
+      for (let i = 0; i < recs.length; i += 100) await wsTbl.addRecords(recs.slice(i, i + 100));
+      toast(`已生成 ${recs.length} 条 W${pad(hrWeek)} 周记录`, 'ok'); await loadWeeks(); renderHr();
+    } catch (e) { g.disabled = false; toast('生成失败：' + permHint(e), 'err', 0); }
+  });
+}
+
 /* ===== 部门年度目标（部门负责人） ===== */
 const DEPT_ALL = ['卢恩项目部', '萨卡项目部', '房建项目部', '机场道路桥梁项目部', '运营部', '电力', '人力资源部', '综合管理部', '财务管理部', '市场部合同组', '市场部销售组'];
 const ENTRY_OF = d => ['人力资源部', '综合管理部', '财务管理部'].includes(d) ? 'functional' : ['市场部合同组', '市场部销售组'].includes(d) ? 'market' : 'project';
@@ -1238,12 +1591,14 @@ function renderHr() {
       ${hrOpen === r.id ? `<div class="draft" style="margin-top:8px"><div class="f"><small>解锁原因（员工会看到）*</small><input type="text" id="ul-${r.id}" placeholder="例如：员工申请调整目标"></div>
         <div class="actions"><button class="btn" data-hr-cancel>取消</button><button class="btn warn" data-unlock-go="${r.id}">解锁并退回给员工</button></div></div>`
       : (r.result === '已核定' ? `<div class="hint" style="margin-top:6px">已核定（得分 ${r.score !== null ? r.score.toFixed(2) : '—'}），不能再解锁</div>` : `<div class="actions"><button class="link" data-unlock="${r.id}">解锁</button></div>`)}</div>`).join('')).join('') : '<div class="empty">暂无</div>'}</div>`;
+  h += hrWeekHtml();
   h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#2ea121"></span>👥 人员目录</div>
     <div class="hint">部门负责人填部门目标时，「负责人」「监督或支持人」从人员目录里选。有新员工入职、离职或调岗后，点一下同步（只同步姓名、人员、部门三项）。</div>
     <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="btnSyncDir">🔄 同步人员目录</button></div></div>`;
   $('viewHr').innerHTML = h;
   const V = $('viewHr');
   $('btnSyncDir').onclick = () => syncDirectory($('btnSyncDir'));
+  bindHrWeek();
   V.querySelectorAll('[data-hq]').forEach(b => b.onclick = () => { hrQ = b.dataset.hq; renderHr(); });
   $('hrDept').onchange = () => { hrDept = $('hrDept').value; renderHr(); };
   $('btnLockAll').onclick = () => armThen($('btnLockAll'), `确认锁定 ${toLock.length} 条？再点一次`, () => doUpdate(toLock.map(r => r.id), { [F.QG.status]: sel(F.QG.status, '已锁定') }, `已锁定 ${toLock.length} 条`, $('btnLockAll')));
