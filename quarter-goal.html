@@ -1508,15 +1508,16 @@ function dgFields(e) {
 }
 
 /* 选人下拉（替代浏览器自带的 datalist，字号可控） */
-function attachPicker(inp, onPick) {
+function attachPicker(inp, onPick, prefDept) {
   const wrap = document.createElement('span'); wrap.className = 'pick-wrap';
   inp.parentNode.insertBefore(wrap, inp); wrap.appendChild(inp);
   const pop = document.createElement('div'); pop.className = 'pick-pop'; pop.style.display = 'none'; wrap.appendChild(pop);
   let list = [];
   const show = () => {
     const q = inp.value.trim(), ds = directory || [];
-    list = (q ? ds.filter(p => p.name.toLowerCase().includes(q.toLowerCase()) || p.dept.includes(q)) : ds.filter(p => p.dept === dgDept))
-      .sort((a, b) => (b.dept === dgDept) - (a.dept === dgDept) || a.name.localeCompare(b.name, 'zh')).slice(0, 40);
+    const pd = typeof prefDept === 'function' ? prefDept() : (prefDept || dgDept);
+    list = (q ? ds.filter(p => p.name.toLowerCase().includes(q.toLowerCase()) || p.dept.includes(q)) : ds.slice())
+      .sort((a, b) => (b.dept === pd) - (a.dept === pd) || a.dept.localeCompare(b.dept, 'zh') || a.name.localeCompare(b.name, 'zh')).slice(0, q ? 40 : 200);
     pop.innerHTML = list.length ? list.map((p, i) => `<div data-i="${i}"><b>${esc(p.name)}</b><span>${esc(p.dept)}</span></div>`).join('') : `<em>${q ? '没有匹配的人' : '输入姓名搜索'}</em>`;
     pop.style.display = '';
   };
@@ -1845,7 +1846,9 @@ function bindHo(V) {
   const t = $('hoToggle'); if (t) t.onclick = () => { hoOpen = !hoOpen; renderHr(); };
   if (!hoOpen) return;
   $('hoA').onchange = () => { hoA = $('hoA').value; hoOff = new Set(); renderHr(); };
-  const bin = $('hoBin'); if (bin) attachPicker(bin, p => { hoB = { id: p.id, name: p.name }; renderHr(); });
+  const aDept = () => { const d = (directory || []).find(p => p.id === hoA)?.dept || (window.__khAll || []).find(r => r.year === year && r.emp?.id === hoA)?.dept
+    || dgAll.find(g => g.year === year && (g.owners.some(u => u.id === hoA) || g.supports.some(u => u.id === hoA)))?.dept; return d || ''; };
+  const bin = $('hoBin'); if (bin) attachPicker(bin, p => { hoB = { id: p.id, name: p.name }; renderHr(); }, aDept);
   const bx = $('hoBx'); if (bx) bx.onclick = () => { hoB = null; renderHr(); };
   V.querySelectorAll('[data-ho]').forEach(c => c.onchange = () => { c.checked ? hoOff.delete(c.dataset.ho) : hoOff.add(c.dataset.ho); renderHr(); });
   const go = $('hoGo'); if (go) go.onclick = () => armThen(go, '确认替换？再点一次', async () => {
