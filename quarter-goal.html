@@ -7,60 +7,82 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
 <style>
   * { box-sizing: border-box; }
-  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 13px; color: #1f2329; margin: 0; padding: 12px; background: #f5f6f7; }
-  h3 { margin: 0; font-size: 15px; }
-  .sub { color: #8f959e; font-size: 12px; margin: 2px 0 10px; }
-  .card { background: #fff; border: 1px solid #e4e6e9; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .row > label { color: #646a73; font-size: 12px; }
-  select, input, textarea { font: inherit; padding: 6px 8px; border: 1px solid #d0d3d6; border-radius: 6px; background: #fff; }
-  select { min-width: 90px; }
-  textarea { width: 100%; resize: vertical; min-height: 54px; }
-  .info { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
-  .info div small { display: block; color: #8f959e; font-size: 11px; }
-  .info div b { font-weight: 600; }
-  .sec-title { font-weight: 600; font-size: 14px; margin: 0 0 8px; display: flex; align-items: center; gap: 6px; }
-  .cnt { background: #f0f1f2; color: #646a73; border-radius: 10px; padding: 0 7px; font-size: 11px; font-weight: 400; }
-  .grp { font-size: 12px; color: #646a73; margin: 10px 0 6px; }
-  .goal { border: 1px solid #eceef0; border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; }
-  .goal .t { font-weight: 600; }
-  .goal .m { color: #646a73; font-size: 12px; margin-top: 3px; line-height: 1.6; }
-  .ms { font-size: 12px; margin-top: 4px; padding-left: 10px; border-left: 2px solid #e4e6e9; line-height: 1.7; }
-  .ms .me { color: #3370ff; font-weight: 600; }
-  .ms .inq { background: #fff7e6; }
-  .tag { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 11px; line-height: 18px; margin-right: 4px; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; line-height: 1.6; color: #1f2329; margin: 0; padding: 14px; background: #f2f4f7; }
+  .banner { background: linear-gradient(120deg, #3370ff, #5b8cff); color: #fff; border-radius: 12px; padding: 16px 18px; margin-bottom: 12px; display: flex; gap: 12px; align-items: center; }
+  .banner .ico { font-size: 34px; line-height: 1; }
+  .banner h3 { margin: 0; font-size: 19px; font-weight: 700; }
+  .banner .sub { font-size: 13px; opacity: .9; margin-top: 2px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(31,35,41,.06); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .row > label, #pickWrap > label { color: #646a73; font-size: 14px; }
+  select, input, textarea { font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid #d0d3d6; border-radius: 8px; background: #fff; color: #1f2329; }
+  select:focus, input:focus, textarea:focus { outline: none; border-color: #3370ff; box-shadow: 0 0 0 2px rgba(51,112,255,.15); }
+  select { min-width: 100px; }
+  textarea { width: 100%; resize: vertical; min-height: 64px; }
+  .info { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+  .info > div { display: flex; gap: 10px; align-items: center; background: #f7f8fa; border-radius: 10px; padding: 10px; min-width: 0; }
+  .info .ic { flex: none; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 17px; }
+  .ic-blue { background: #e1eaff; } .ic-green { background: #d9f5d6; } .ic-orange { background: #feead2; }
+  .info small { display: block; color: #8f959e; font-size: 12px; }
+  .info b { font-weight: 600; font-size: 15px; word-break: break-all; }
+  .sec-title { font-weight: 700; font-size: 17px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .sec-title .bar { width: 4px; height: 18px; border-radius: 2px; background: #3370ff; }
+  .cnt { background: #eff0f1; color: #646a73; border-radius: 10px; padding: 0 8px; font-size: 12px; font-weight: 500; line-height: 20px; }
+  .grp { font-size: 14px; font-weight: 600; margin: 14px 0 8px; display: flex; align-items: center; gap: 8px; }
+  .pill { border-radius: 12px; padding: 2px 10px; font-size: 13px; font-weight: 600; }
+  .p-blue { background: #e1eaff; color: #245bdb; } .p-purple { background: #ece2fe; color: #6425d0; } .p-teal { background: #d5f6f2; color: #0b7a6f; }
+  .goal { border: 1px solid #eceef0; border-left: 4px solid #c9cdd4; border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; background: #fff; }
+  .goal.g-blue { border-left-color: #3370ff; } .goal.g-purple { border-left-color: #7f3bf5; } .goal.g-teal { border-left-color: #14c0aa; }
+  .goal.s-orange { border-left-color: #ff8800; } .goal.s-red { border-left-color: #f54a45; } .goal.s-green { border-left-color: #34c724; } .goal.s-purple { border-left-color: #7f3bf5; }
+  .goal .t { font-weight: 600; font-size: 15px; }
+  .goal .m { color: #646a73; font-size: 13px; margin-top: 4px; line-height: 1.7; }
+  .ms { font-size: 13px; margin-top: 8px; padding: 6px 10px; background: #f7f8fa; border-radius: 8px; line-height: 1.9; }
+  .ms .me { color: #245bdb; font-weight: 600; }
+  .ms .inq { background: #fff4d6; border-radius: 4px; padding: 0 4px; margin: 0 -4px; }
+  .tag { display: inline-block; border-radius: 6px; padding: 1px 8px; font-size: 12px; line-height: 20px; margin-right: 6px; font-weight: 500; }
   .tg-blue { background: #e1eaff; color: #245bdb; } .tg-green { background: #d9f5d6; color: #237b19; }
   .tg-orange { background: #feead2; color: #b25c00; } .tg-red { background: #fde2e2; color: #c02a2a; }
   .tg-grey { background: #eff0f1; color: #646a73; } .tg-purple { background: #ece2fe; color: #6425d0; }
-  .tabs { display: flex; background: #eff0f1; border-radius: 6px; padding: 3px; margin-bottom: 10px; }
-  .tabs button { flex: 1; border: 0; background: transparent; padding: 6px 0; border-radius: 4px; cursor: pointer; font: inherit; color: #646a73; }
-  .tabs button.on { background: #fff; color: #1f2329; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-  button.btn { border: 1px solid #d0d3d6; background: #fff; border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
-  button.pri { background: #3370ff; border-color: #3370ff; color: #fff; }
+  .tabs { display: flex; background: #eff1f5; border-radius: 10px; padding: 4px; margin-bottom: 6px; gap: 4px; }
+  .tabs button { flex: 1; border: 0; background: transparent; padding: 8px 0; border-radius: 8px; cursor: pointer; font: inherit; font-size: 15px; color: #646a73; font-weight: 600; }
+  .tabs button:hover { background: #e1e5ee; }
+  .tabs button.on { background: #3370ff; color: #fff; box-shadow: 0 2px 6px rgba(51,112,255,.3); }
+  .sub-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 18px 0 10px; padding-top: 14px; border-top: 1px solid #f0f1f2; }
+  .sub-hd .lbl { font-size: 15px; font-weight: 700; display: flex; gap: 6px; align-items: center; }
+  .sub-hd.first { border-top: 0; padding-top: 4px; margin-top: 8px; }
+  button.btn { border: 1px solid #d0d3d6; background: #fff; border-radius: 8px; padding: 7px 14px; cursor: pointer; font: inherit; font-size: 14px; color: #1f2329; }
+  button.btn:hover { border-color: #3370ff; color: #3370ff; }
+  button.pri { background: #3370ff; border-color: #3370ff; color: #fff; font-weight: 600; }
+  button.pri:hover { background: #245bdb; color: #fff; }
+  button.ghost { border-color: #3370ff; color: #3370ff; background: #f0f4ff; font-weight: 600; }
   button.btn:disabled { opacity: .5; cursor: default; }
-  button.link { border: 0; background: none; color: #3370ff; cursor: pointer; padding: 0; font: inherit; font-size: 12px; }
-  .empty { color: #8f959e; text-align: center; padding: 14px 0; font-size: 12px; }
-  .draft { border: 1px dashed #b8c8f5; border-radius: 6px; padding: 8px; margin-bottom: 8px; background: #fafbff; }
-  .draft .f { margin-top: 6px; }
-  .draft .f > small { color: #8f959e; display: block; margin-bottom: 2px; }
+  button.link { border: 0; background: #f0f4ff; color: #3370ff; cursor: pointer; padding: 4px 10px; border-radius: 6px; font: inherit; font-size: 13px; font-weight: 500; }
+  button.link:hover { background: #e1eaff; }
+  button.del { background: #fff0f0; color: #d83931; }
+  .empty { color: #8f959e; text-align: center; padding: 18px 0; font-size: 13px; background: #fafbfc; border-radius: 10px; border: 1px dashed #e4e6e9; }
+  .draft { border: 1px solid #c2d4ff; border-radius: 10px; padding: 12px; margin-bottom: 10px; background: #f5f8ff; }
+  .draft .f { margin-top: 10px; }
+  .draft .f > small { color: #646a73; display: block; margin-bottom: 4px; font-size: 13px; font-weight: 500; }
   .draft input[type=text] { width: 100%; }
-  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
-  .cmt { background: #fff4f4; border-radius: 4px; padding: 6px 8px; margin-top: 6px; font-size: 12px; color: #c02a2a; }
-  .done { background: #f6f7f8; border-radius: 4px; padding: 6px 8px; margin-top: 6px; font-size: 12px; line-height: 1.7; }
-  #msg { position: fixed; left: 12px; right: 12px; bottom: 12px; padding: 9px 12px; border-radius: 6px; color: #fff; display: none; z-index: 9; font-size: 13px; white-space: pre-wrap; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+  .cmt { background: #fff0f0; border-radius: 8px; padding: 8px 10px; margin-top: 8px; font-size: 13px; color: #c02a2a; }
+  .done { background: #f2fbf0; border-radius: 8px; padding: 8px 10px; margin-top: 8px; font-size: 13px; line-height: 1.8; }
+  .done b { color: #237b19; }
+  .wait { margin-top: 8px; font-size: 13px; color: #b25c00; background: #fff7e6; border-radius: 8px; padding: 6px 10px; }
+  #msg { position: fixed; left: 14px; right: 14px; bottom: 14px; padding: 11px 14px; border-radius: 10px; color: #fff; display: none; z-index: 9; font-size: 14px; white-space: pre-wrap; box-shadow: 0 4px 12px rgba(0,0,0,.15); }
   #msg.ok { background: #2ea121; } #msg.err { background: #d83931; } #msg.info { background: #3370ff; }
-  .hint { font-size: 12px; color: #8f959e; }
-  .admin { background: #fff7e6; color: #b25c00; border-radius: 4px; padding: 4px 8px; font-size: 12px; margin-top: 8px; }
+  .hint { font-size: 13px; color: #8f959e; }
+  .admin { background: #fff7e6; color: #b25c00; border-radius: 8px; padding: 6px 10px; font-size: 13px; margin-top: 10px; }
+  @media (max-width: 420px) { .info { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
-<h3>个人季度目标</h3>
-<div class="sub">查看部门交给我的目标，填写季度目标和完成情况</div>
+<div class="banner"><div class="ico">🎯</div><div><h3>我的季度目标</h3><div class="sub">查看部门交给我的目标，填写季度目标和完成情况</div></div></div>
 
 <div class="card">
   <div class="row">
     <label>年度</label><select id="year"></select>
-    <span id="pickWrap" style="display:none"><label>人员</label> <select id="person"></select></span>
+    <span id="pickWrap" class="row" style="display:none"><label>人员</label> <select id="person"></select></span>
   </div>
   <div id="adminNote" class="admin" style="display:none"></div>
   <div class="info" id="info"></div>
@@ -68,19 +90,19 @@
 
 <div id="main" style="display:none">
   <div class="card">
-    <div class="sec-title">部门交给我的目标 <span class="cnt" id="dgCnt">0</span></div>
+    <div class="sec-title"><span class="bar"></span>📋 部门交给我的目标 <span class="cnt" id="dgCnt">0</span></div>
     <div id="dgList"></div>
   </div>
 
   <div class="card">
-    <div class="sec-title">季度目标 <span class="cnt" id="yrTag"></span></div>
+    <div class="sec-title"><span class="bar" style="background:#34c724"></span>🗓️ 季度目标 <span class="cnt" id="yrTag"></span></div>
     <div class="tabs" id="tabs"></div>
-    <div class="grp">已提交 <span class="cnt" id="qgCnt">0</span></div>
+    <div class="sub-hd first"><span class="lbl">📌 已提交 <span class="cnt" id="qgCnt">0</span></span></div>
     <div id="qgList"></div>
-    <div class="grp row" style="justify-content:space-between">
-      <span>草稿 <span class="cnt" id="dfCnt">0</span></span>
+    <div class="sub-hd">
+      <span class="lbl">✏️ 草稿 <span class="cnt" id="dfCnt">0</span></span>
       <span class="row">
-        <button class="btn" id="btnGen">从部门目标生成草稿</button>
+        <button class="btn ghost" id="btnGen">✨ 从部门目标生成草稿</button>
         <button class="btn" id="btnAdd">＋ 自己添加</button>
       </span>
     </div>
@@ -270,7 +292,7 @@ function pickPerson(ids) {
 
 async function afterPerson() {
   if (!person) { $('info').innerHTML = '<div class="hint" style="grid-column:1/-1">请选择人员</div>'; $('main').style.display = 'none'; $('loading').style.display = 'none'; return; }
-  $('info').innerHTML = `<div><small>姓名</small><b>${esc(person.name)}</b></div><div><small>部门 · 岗位</small><b>${esc(person.dept || '—')} · ${esc(person.post || '—')}</b></div><div><small>评价人</small><b>${esc(person.rater?.name || '未设置')}</b></div>`;
+  $('info').innerHTML = `<div><span class="ic ic-blue">👤</span><span><small>姓名</small><b>${esc(person.name)}</b></span></div><div><span class="ic ic-green">🏢</span><span><small>${esc(person.dept || '部门')}</small><b>${esc(person.post || '—')}</b></span></div><div><span class="ic ic-orange">✅</span><span><small>评价人</small><b>${esc(person.rater?.name || '未设置')}</b></span></div>`;
   const cy = new Date().getFullYear();
   quarter = (+year === cy) ? quarterOf(Date.now()) : 'Q1';
   drafts = store.get(draftKey()) || [];
@@ -334,23 +356,23 @@ function renderDG() {
   const list = myDeptGoals();
   $('dgCnt').textContent = list.length;
   const groups = [
-    ['我负责的', list.filter(x => x.r.owner)],
-    ['里程碑里有我的', list.filter(x => !x.r.owner && x.r.inMs)],
-    ['我监督或支持的', list.filter(x => !x.r.owner && !x.r.inMs && x.r.support)],
+    ['我负责的', list.filter(x => x.r.owner), 'blue'],
+    ['里程碑里有我的', list.filter(x => !x.r.owner && x.r.inMs), 'purple'],
+    ['我监督或支持的', list.filter(x => !x.r.owner && !x.r.inMs && x.r.support), 'teal'],
   ];
   if (!list.length) { $('dgList').innerHTML = `<div class="empty">${year} 年暂时没有和你相关的部门目标</div>`; return; }
-  $('dgList').innerHTML = groups.filter(([, a]) => a.length).map(([name, arr]) =>
-    `<div class="grp">${name} <span class="cnt">${arr.length}</span></div>` + arr.map(({ g, r }) => {
+  $('dgList').innerHTML = groups.filter(([, a]) => a.length).map(([name, arr, color]) =>
+    `<div class="grp"><span class="pill p-${color}">${name}</span><span class="cnt">${arr.length}</span></div>` + arr.map(({ g, r }) => {
       const msHtml = r.ms.length ? `<div class="ms">${r.ms.map(m => {
         const mine = m.names.includes(person.name) || (r.owner && !m.names.length);
         const inq = m.ts && quarterOf(m.ts) === quarter && new Date(m.ts).getFullYear() === +year;
         return `<div class="${inq ? 'inq' : ''}"><span class="${mine ? 'me' : ''}">${esc(m.node)}</span> <span class="hint">${esc(m.dateStr)}${m.who ? ' · ' + esc(m.who) : ''}</span></div>`;
       }).join('')}</div>` : '';
-      return `<div class="goal"><div class="t">${esc(g.title)}</div>
+      return `<div class="goal g-${color}"><div class="t">${esc(g.title)}</div>
         <div class="m">${g.measure ? '衡量标准：' + esc(g.measure) + '<br>' : ''}完成时限：${esc(fmtDate(g.deadline) || '—')} · 状态：${esc(g.status || '—')}</div>
         ${msHtml}
-        <div class="actions" style="margin-top:4px"><button class="link" data-add-dg="${g.id}">加入 ${quarter} 草稿</button></div></div>`;
-    }).join('')).join('') + `<div class="hint" style="margin-top:6px">黄色底色是 ${quarter} 的里程碑；蓝字是你的节点。</div>`;
+        <div class="actions" style="margin-top:4px"><button class="link" data-add-dg="${g.id}">＋ 加入 ${quarter} 草稿</button></div></div>`;
+    }).join('')).join('') + `<div class="hint" style="margin-top:8px">💡 <span style="background:#fff4d6;padding:0 4px;border-radius:4px">黄色底色</span>是 ${quarter} 的里程碑；<span style="color:#245bdb;font-weight:600">蓝色字</span>是你的节点。</div>`;
   $('dgList').querySelectorAll('[data-add-dg]').forEach(b => b.onclick = () => addDraftFromGoal(b.dataset.addDg));
 }
 
@@ -360,6 +382,7 @@ function renderTabs() {
 }
 
 const ST_TAG = { '待评价人确认': 'tg-orange', '退回修改': 'tg-red', '已确认': 'tg-green', '已锁定': 'tg-purple', '草稿': 'tg-grey' };
+const ST_CARD = { '待评价人确认': 's-orange', '退回修改': 's-red', '已确认': 's-green', '已锁定': 's-purple' };
 function resubmitted(r, list) {
   return list.some(s => s.id !== r.id && s.status !== '退回修改' && (
     (r.milestone && s.milestone === r.milestone && s.dgIds.join() === r.dgIds.join()) ||
@@ -387,10 +410,10 @@ function renderQG() {
         (r.result === '已核定' ? '' : (openForm?.type === 'done' && openForm.id === r.id ? doneForm(r)
           : `<div class="actions"><button class="btn ${done ? '' : 'pri'}" data-done="${r.id}">${done ? '更新完成情况' : '填写完成情况'}</button></div>`));
     } else if (r.status === '待评价人确认') {
-      extra = `<div class="hint" style="margin-top:4px">等待评价人 ${esc(person.rater?.name || '')} 确认</div>`;
+      extra = `<div class="wait">⏳ 等待评价人 ${esc(person.rater?.name || '')} 确认</div>`;
     }
     const resultTag = (r.status === '已确认' || r.status === '已锁定') && r.result ? `<span class="tag ${r.result === '已核定' ? 'tg-green' : r.result === '待评价人核定' ? 'tg-blue' : 'tg-grey'}">${esc(r.result)}</span>` : '';
-    return `<div class="goal"><div><span class="tag ${ST_TAG[r.status] || 'tg-grey'}">${esc(r.status || '—')}</span>${resultTag}<span class="tag tg-grey">${esc(r.source || '')}</span></div>
+    return `<div class="goal ${ST_CARD[r.status] || ''}"><div><span class="tag ${ST_TAG[r.status] || 'tg-grey'}">${esc(r.status || '—')}</span>${resultTag}<span class="tag tg-grey">${esc(r.source || '')}</span></div>
       <div class="t" style="margin-top:4px">${esc(r.content)}</div>
       <div class="m">${r.measure ? '衡量标准：' + esc(r.measure) + '<br>' : ''}计划完成：${esc(fmtDate(r.plan) || '—')}${r.dgIds.length ? '<br>对应部门目标：' + esc(r.dgIds.map(dgName).filter(Boolean).join('；')) : ''}</div>
       ${extra}</div>`;
@@ -472,7 +495,7 @@ function renderDrafts() {
   const dgName = id => dgAll.find(g => g.id === id)?.title || '';
   $('dfList').innerHTML = list.map(d => `<div class="draft" data-uid="${d.uid}">
       <div class="row" style="justify-content:space-between"><span><span class="tag tg-blue">${esc(d.source)}</span>${d.dgId ? `<span class="hint">${esc(dgName(d.dgId))}</span>` : ''}</span>
-      <button class="link" data-del="${d.uid}" style="color:#d83931">删除</button></div>
+      <button class="link del" data-del="${d.uid}">删除</button></div>
       ${d.msLine ? `<div class="hint" style="margin-top:4px">里程碑：${esc(d.msLine)}</div>` : ''}
       <div class="f"><small>目标内容 *</small><textarea data-k="content">${esc(d.content)}</textarea></div>
       <div class="f"><small>衡量标准</small><input type="text" data-k="measure" value="${esc(d.measure || '')}"></div>
