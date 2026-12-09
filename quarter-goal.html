@@ -315,7 +315,11 @@ async function init() {
     year = years.includes(want) ? want : (years.find(y => +y >= cy) || years[years.length - 1]);
     $('year').innerHTML = years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('');
     $('year').onchange = () => { year = $('year').value; pickPerson(ids); };
-    $('person').onchange = () => { person = khRows.find(r => r.id === $('person').value) || null; if (person) store.set('qg-admin-pick', person.id); afterPerson(); };
+    $('person').onchange = () => {
+      person = khRows.find(r => r.id === $('person').value) || null;
+      if (person && !window.__selfRow && person.emp) { store.set('qg-admin-self', person.emp.id); pickPerson(ids); return; }   // 第一次选的就是「我本人」
+      adminNote(); afterPerson();
+    };
     window.__ids = ids;
     pickPerson(ids);
   } catch (e) {
@@ -341,6 +345,16 @@ async function rosterIdentity() {
   } catch { /* 读不到 */ }
   return rosterMe;
 }
+function adminNote() {
+  const self = window.__selfRow, el = $('adminNote');
+  if (!self) { el.innerHTML = `你能看到 ${khRows.length} 人的记录（管理员）。<b>第一次使用请在「人员」里选择你本人</b>，以后打开会自动定位到你。`; return; }
+  const viewingOther = person && person.id !== self.id;
+  el.innerHTML = viewingOther
+    ? `正在查看 / 代填 <b>${esc(person.name)}</b> 的内容。<a href="#" id="backSelf">↩ 回到我本人</a>`
+    : `你是管理员，能看到 ${khRows.length} 人的记录，可在「人员」里切换查看或代填。<a href="#" id="resetSelf" style="color:#8f959e">不是你本人？重新设置</a>`;
+  const b = $('backSelf'); if (b) b.onclick = ev => { ev.preventDefault(); person = self; $('person').value = self.id; adminNote(); afterPerson(); };
+  const r = $('resetSelf'); if (r) r.onclick = ev => { ev.preventDefault(); store.set('qg-admin-self', null); window.__selfRow = null; pickPerson(window.__ids); };
+}
 async function pickPerson(ids) {
   khRows = window.__khAll.filter(r => r.year === year).sort((a, b) => (a.dept + a.name).localeCompare(b.dept + b.name, 'zh'));
   if (hrFlag === null) hrFlag = khRows.length > 1 ? await canReadHR() : false;
@@ -358,12 +372,16 @@ async function pickPerson(ids) {
   }
   isAdmin = khRows.length > 1;
   if (isAdmin) {
+    // 人力：打开时默认定位到「我本人」（第一次选过后记在本机），可以切换查看别人
+    const selfEmp = store.get('qg-admin-self');
+    const self = me || khRows.find(r => r.emp && r.emp.id === selfEmp) || null;
+    window.__selfRow = self;
     $('pickWrap').style.display = '';
-    $('person').innerHTML = (me ? '' : '<option value="">请选择</option>') + khRows.map(r => `<option value="${r.id}" ${me && r.id === me.id ? 'selected' : ''}>${esc(r.dept)} · ${esc(r.name)}</option>`).join('');
+    $('person').innerHTML = (self ? '' : '<option value="">请选择你本人</option>') + khRows.map(r => `<option value="${r.id}">${esc(r.dept)} · ${esc(r.name)}${self && r.id === self.id ? '（我）' : ''}</option>`).join('');
+    person = self;
+    if (self) $('person').value = self.id;
     $('adminNote').style.display = '';
-    $('adminNote').textContent = `你能看到 ${khRows.length} 人的记录（管理员）。可以切换人员查看或代填；普通员工打开时只会看到自己。`;
-    const last = store.get('qg-admin-pick'); person = me || khRows.find(r => r.id === last) || null;
-    if (person) $('person').value = person.id;
+    adminNote();
   } else {
     $('pickWrap').style.display = 'none'; $('adminNote').style.display = 'none';
     person = khRows[0];
