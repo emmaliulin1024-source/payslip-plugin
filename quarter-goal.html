@@ -426,7 +426,7 @@ async function reload() {
       reviewer: users(r.f[F.QG.reviewer])[0] || null, reviewComment: text(r.f[F.QG.reviewComment]).trim(), resultReview: text(r.f[F.QG.resultReview]),
     }));
     if (person.noRow) await resolveNoRow();
-    await Promise.all([loadMyDepts(), loadWeeks(), loadAtt()]);
+    await Promise.all([loadMyDepts(), loadWeeks(), loadAtt(), rosterIdentity()]);
     if (person.noRow && myDepts.length) { const b = $('info').querySelector('b'); if (b) b.textContent = `你不在季度目标考核名单里（管理层按月目标考核）。这里处理下属的评价和复核，并填报 ${myDepts.join('、')} 的部门年度目标。`; }
     render();
   } catch (e) {
@@ -469,7 +469,7 @@ function render() {
   const modes = person.noRow ? [] : [['my', '🙋 我的目标', 0]];
   if (rl.length || vl.length || isAdmin || person.noRow || mySubs().length) modes.push(['rev', '📝 待我处理', todo]);
   if (!person.noRow) modes.splice(1, 0, ['week', '📅 周目标', 0]);
-  if (isAdmin || rateWeeks().length) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
+  if (isAdmin || rateWeeks().length || mySubs().length || rosterMe) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
   if (myDepts.length) modes.push(['dept', '🏢 部门年度目标', 0]);
   if (isAdmin) modes.push(['hr', '🔒 人力管理', 0]);
   if (!firstRendered) { firstRendered = true; if (myDepts.length && !todo && (person.noRow || isAdmin === false)) mode = 'dept'; }   // 部门负责人没有待办时，先打开部门年度目标
@@ -1136,7 +1136,7 @@ async function renderWRate() {
     ${late.length ? `<div class="cmt">有 ${late.length} 条已超过 1 周没打分，请尽快补评。</div>` : ''}
     <div class="hint">员工周五提交后，请在 3 天内（最晚下周一）打分。打分前也请看一下他下周的计划是否合理。</div>
     ${isAdmin ? '<div class="admin">你是管理员：这里只显示你本人作为评价人的记录；全员情况看「🔒 人力管理」。</div>' : ''}</div>`;
-  if (!list.length) h += `<div class="card"><div class="empty">${wrFilter === 'todo' ? '没有待打分的周 👍' : '还没有打过分'}</div></div>`;
+  if (!list.length) h += `<div class="card"><div class="empty">${!mine.length ? '下属还没有开始填周目标。员工每周填写后，从那一周的周五起会出现在这里等你打分。' : wrFilter === 'todo' ? '没有待打分的周 👍' : '还没有打过分'}</div></div>`;
   for (const w of list) {
     const open = wOpen === w.id;
     h += `<div class="card"><div class="person-hd"><span><span class="av">${esc(w.name.slice(-2))}</span>${esc(w.name)}　<span class="tag tg-grey">${wLabel(w.year || year, w.seq)}</span>${overdue(w) ? '<span class="tag tg-red">漏评超过1周</span>' : ''}${scored(w) ? `<span class="tag tg-green">${w.leave ? '本周不计' : '周分 ' + w.score.toFixed(2)}</span>` : ''}</span>
@@ -1524,7 +1524,7 @@ function dgFormHtml(entry) {
     h += fld('衡量标准或目标值', `<textarea data-k="measure" placeholder="尽量量化：数量、金额、完成时间等">${esc(e.measure)}</textarea>`, 1);
     if (biz) h += fld(belongLabel, (belongOpts.length ? `<select data-k="belongSel">${optList(belongOpts.concat(['其他（手填）']), e.belongOther ? '其他（手填）' : e.belongTo)}</select>` : '') +
       (e.belongOther || !belongOpts.length ? `<input type="text" data-k="belongTo" value="${esc(e.belongTo)}" placeholder="手动填写归属" style="margin-top:6px">` : ''), 1);
-    h += fld(dimLabel, dims.length ? `<select data-k="dimension">${optList(dims, e.dimension)}</select>` : `<input type="text" data-k="dimension" value="${esc(e.dimension)}">`, dimLabel !== '维度（可选）');
+    if (dims.length || entry !== 'functional') h += fld(dimLabel, dims.length ? `<select data-k="dimension">${optList(dims, e.dimension)}</select>` : `<input type="text" data-k="dimension" value="${esc(e.dimension)}">`, dimLabel !== '维度（可选）');
     if (showBiz) h += `<div class="draft"><div class="row">${fld('经营指标类型', `<select data-k="bizIndicatorType">${optList(BIZ_TYPES, e.bizIndicatorType)}</select>`)}
         ${fld('币种', `<select data-k="currency">${optList(CURRENCIES, e.currency)}</select>`)}${fld('金额（万）', `<input type="number" data-k="amount" value="${esc(e.amount)}" style="width:120px">`)}</div>
         <div class="row">${['baseline:保底', 'target:目标', 'challenge:挑战'].map(s => { const [k, l] = s.split(':'); return fld(l, `<input type="text" data-tt="${k}" value="${esc(e.threeTier[k] || '')}" style="width:110px">`); }).join('')}</div></div>`;
