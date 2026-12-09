@@ -385,8 +385,8 @@ async function pickPerson(ids) {
     const isSelf = (id) => self && (self.emp?.id === id);
     $('pickWrap').style.display = '';
     $('person').innerHTML = (self ? '' : '<option value="">请选择你本人</option>') +
-      `<optgroup label="考核名单">${khRows.map(r => `<option value="${r.id}">${esc(r.dept)} · ${esc(r.name)}${isSelf(r.emp?.id) ? '（我）' : ''}</option>`).join('')}</optgroup>` +
-      (window.__mgrs.length ? `<optgroup label="管理层（只做评价 / 复核 / 部门目标）">${window.__mgrs.map(u => `<option value="u:${u.id}">管理层 · ${esc(u.name || '')}${isSelf(u.id) ? '（我）' : ''}</option>`).join('')}</optgroup>` : '');
+      (window.__mgrs.length ? `<optgroup label="管理层（不在考核名单，只做评价 / 复核 / 部门目标）">${window.__mgrs.map(u => `<option value="u:${u.id}">管理层 · ${esc(u.name || '')}${isSelf(u.id) ? '（我）' : ''}</option>`).join('')}</optgroup>` : '') +
+      `<optgroup label="考核名单">${khRows.map(r => `<option value="${r.id}">${esc(r.dept)} · ${esc(r.name)}${isSelf(r.emp?.id) ? '（我）' : ''}</option>`).join('')}</optgroup>`;
     person = self;
     if (self) $('person').value = self.noRow ? 'u:' + self.emp.id : self.id;
     $('adminNote').style.display = '';
