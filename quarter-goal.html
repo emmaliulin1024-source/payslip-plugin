@@ -1740,7 +1740,7 @@ const newDraft = (keep = {}) => ({ uid: Math.random().toString(36).slice(2), cat
 async function loadMyDepts() {
   myDepts = [];
   const viewingOther = isAdmin && window.__selfRow && person?.emp?.id !== window.__selfRow.emp?.id;
-  if (isAdmin && hrReal && !viewingOther) { myDepts = DEPT_ALL.slice(); return; }   // 人力本人：可代填所有部门；查看别人时只显示那个人负责的部门
+  if (isAdmin && hrReal && !viewingOther && (!window.__selfRow || myRoster()?.depts)) { myDepts = DEPT_ALL.slice(); return; }   // 只有自己也负责部门的管理员（人力）才代填所有部门；张总这类表格管理者不显示   // 人力本人：可代填所有部门；查看别人时只显示那个人负责的部门
   if (!person?.emp) return;
   try {
     const t = await bitable.base.getTableById(ROSTER.table);
