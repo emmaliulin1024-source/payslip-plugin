@@ -42,7 +42,8 @@
 <script type="module">
 import { bitable } from 'https://esm.sh/@lark-base-open/js-sdk@0.3.5';
 
-const TABLE_NAME = '绩效-部门年度目标';
+const TABLE_ID = 'tblqQEA5hLLMqTGj';   // 01 绩效-部门年度目标（按 ID 找，改表名不受影响）
+const TABLE_NAME = '01 绩效-部门年度目标';
 const ENTRY = {
   '项目部入口': ['卢恩项目部', '萨卡项目部', '房建项目部', '机场道路桥梁项目部', '运营部', '电力'],
   '职能部门入口': ['人力资源部', '综合管理部', '财务管理部'],
@@ -267,7 +268,7 @@ async function run() {
 (async () => {
   try {
     const metas = await bitable.base.getTableMetaList();
-    const meta = metas.find(m => m.name === TABLE_NAME);
+    const meta = metas.find(m => m.id === TABLE_ID) || metas.find(m => m.name === TABLE_NAME);
     if (!meta) { log(`没有找到数据表「${TABLE_NAME}」，请在人力资源数智化共享平台中打开本插件。`, 'warn'); $('btn').disabled = true; return; }
     table = await bitable.base.getTableById(meta.id);
     const fields = await table.getFieldMetaList();
