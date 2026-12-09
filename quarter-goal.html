@@ -68,6 +68,10 @@
   #viewDept .f > small { color: #646a73; display: block; margin-bottom: 4px; font-size: 13px; font-weight: 500; }
   #viewDept .f > input[type=text], #viewDept .f > textarea, #viewDept .f > select { width: 100%; }
   #viewDept .row .f { margin-top: 0; }
+  .pick-wrap { position: relative; display: inline-block; }
+  .pick-pop { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; min-width: 200px; max-height: 240px; overflow: auto; background: #fff; border: 1px solid #d0d3d6; border-radius: 8px; box-shadow: 0 6px 16px rgba(31,35,41,.12); font-size: 13px; }
+  .pick-pop div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; cursor: pointer; }
+  .pick-pop div:hover { background: #f0f4ff; } .pick-pop b { font-weight: 500; } .pick-pop span { color: #8f959e; font-size: 12px; } .pick-pop em { display: block; padding: 6px 10px; color: #8f959e; font-style: normal; }
   #viewDept .ppl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
   .cmt { background: #fff0f0; border-radius: 8px; padding: 8px 10px; margin-top: 8px; font-size: 13px; color: #c02a2a; }
@@ -1503,6 +1507,24 @@ function dgFields(e) {
   return f;
 }
 
+/* 选人下拉（替代浏览器自带的 datalist，字号可控） */
+function attachPicker(inp, onPick) {
+  const wrap = document.createElement('span'); wrap.className = 'pick-wrap';
+  inp.parentNode.insertBefore(wrap, inp); wrap.appendChild(inp);
+  const pop = document.createElement('div'); pop.className = 'pick-pop'; pop.style.display = 'none'; wrap.appendChild(pop);
+  let list = [];
+  const show = () => {
+    const q = inp.value.trim(), ds = directory || [];
+    list = (q ? ds.filter(p => p.name.toLowerCase().includes(q.toLowerCase()) || p.dept.includes(q)) : ds.filter(p => p.dept === dgDept))
+      .sort((a, b) => (b.dept === dgDept) - (a.dept === dgDept) || a.name.localeCompare(b.name, 'zh')).slice(0, 40);
+    pop.innerHTML = list.length ? list.map((p, i) => `<div data-i="${i}"><b>${esc(p.name)}</b><span>${esc(p.dept)}</span></div>`).join('') : `<em>${q ? '没有匹配的人' : '输入姓名搜索'}</em>`;
+    pop.style.display = '';
+  };
+  inp.addEventListener('focus', show); inp.addEventListener('input', show);
+  inp.addEventListener('blur', () => setTimeout(() => { pop.style.display = 'none'; }, 150));
+  inp.addEventListener('keydown', ev => { if (ev.key === 'Enter' && list[0]) { ev.preventDefault(); pop.style.display = 'none'; onPick(list[0]); } });
+  pop.addEventListener('mousedown', ev => { const d = ev.target.closest('[data-i]'); if (!d) return; ev.preventDefault(); pop.style.display = 'none'; onPick(list[+d.dataset.i]); });
+}
 async function renderDept() {
   const V = $('viewDept');
   if (!myDepts.length) { V.innerHTML = '<div class="card"><div class="empty">你不是部门负责人，没有需要填报的部门目标。</div></div>'; return; }
@@ -1530,7 +1552,7 @@ async function renderDept() {
 function optList(arr, cur, ph = '请选择') { return `<option value="">${ph}</option>` + arr.map(o => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join(''); }
 function peopleHtml(key, list) {
   return `<div class="ppl" data-ppl="${key}">${list.map((u, i) => `<span class="tag tg-blue">${esc(u.name)} <a data-prm="${key}:${i}" style="cursor:pointer">×</a></span>`).join('')}
-    <input type="text" list="dirList" placeholder="输入姓名选择" data-padd="${key}" style="width:140px"></div>`;
+    <input type="text" placeholder="输入姓名选择" data-padd="${key}" style="width:140px" autocomplete="off"></div>`;
 }
 function dgFormHtml(entry) {
   const e = dgForm, biz = e.category === '业务目标', mgmt = e.category === '管理目标';
@@ -1545,7 +1567,6 @@ function dgFormHtml(entry) {
   const fld = (label, inner, req) => `<div class="f"><small>${label}${req ? ' *' : ''}</small>${inner}</div>`;
   let h = `<div class="card"><div class="sec-title"><span class="bar"></span>${dgEditIdx >= 0 ? '✏️ 修改清单中的目标' : '➕ 新增一条部门目标'}</div>
     ${entry === 'project' ? '<div class="hint">💡 请先按子项目分别填写「交付」「收汇」两项经营指标，再填其他维度。</div>' : ''}
-    <datalist id="dirList">${(directory || []).map(p => `<option value="${esc(p.name)}">${esc(p.dept)}</option>`).join('')}</datalist>
     ${fld('分类', `<div class="row"><label><input type="radio" name="dgcat" value="业务目标" ${biz ? 'checked' : ''}> 业务目标</label><label><input type="radio" name="dgcat" value="管理目标" ${mgmt ? 'checked' : ''}> 管理目标</label></div>`, 1)}`;
   if (e.category) {
     h += fld('目标名称', `<input type="text" data-k="goalName" value="${esc(e.goalName)}" placeholder="请输入目标名称">`, 1);
@@ -1568,7 +1589,7 @@ function dgFormHtml(entry) {
     h += fld(`里程碑${entry === 'market' && biz ? ' *' : ''}`, `<div>${e.milestones.map((m, i) => `<div class="row" style="margin-bottom:6px">
         <input type="text" data-ms="${i}:node" value="${esc(m.node)}" placeholder="节点内容" style="flex:2;min-width:140px">
         <input type="date" data-ms="${i}:date" value="${esc(m.date)}">
-        <input type="text" list="dirList" data-ms="${i}:person" value="${esc(m.person)}" placeholder="责任人" style="width:100px">
+        <input type="text" autocomplete="off" data-ms="${i}:person" value="${esc(m.person)}" placeholder="责任人" style="width:100px">
         <button class="link del" data-msdel="${i}">删除</button></div>`).join('')}
       <button class="link" id="msAdd">＋ 添加里程碑</button></div>`);
   }
@@ -1595,6 +1616,12 @@ function bindDgForm(entry) {
   V.querySelectorAll('[data-ms]').forEach(inp => inp.oninput = () => { const [i, k] = inp.dataset.ms.split(':'); e.milestones[+i][k] = inp.value; });
   V.querySelectorAll('[data-msdel]').forEach(b => b.onclick = () => { e.milestones.splice(+b.dataset.msdel, 1); renderDept(); });
   const ms = $('msAdd'); if (ms) ms.onclick = () => { e.milestones.push({ node: '', date: '', person: '' }); renderDept(); };
+  V.querySelectorAll('[data-padd]').forEach(inp => attachPicker(inp, p => {
+    inp.value = ''; const key = inp.dataset.padd;
+    if (!e[key].some(u => u.id === p.id)) e[key].push({ id: p.id, name: p.name });
+    renderDept();
+  }));
+  V.querySelectorAll('[data-ms$=":person"]').forEach(inp => attachPicker(inp, p => { inp.value = p.name; const [i] = inp.dataset.ms.split(':'); e.milestones[+i].person = p.name; }));
   V.querySelectorAll('[data-padd]').forEach(inp => inp.onchange = () => {
     const key = inp.dataset.padd, name = inp.value.trim(); if (!name) return;
     const cands = directory.filter(p => p.name === name);
