@@ -316,7 +316,8 @@ async function init() {
     $('year').innerHTML = years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('');
     $('year').onchange = () => { year = $('year').value; pickPerson(ids); };
     $('person').onchange = () => {
-      person = khRows.find(r => r.id === $('person').value) || null;
+      const v = $('person').value;
+      person = v.startsWith('u:') ? mgrPerson((window.__mgrs || []).find(u => u.id === v.slice(2))) : (khRows.find(r => r.id === v) || null);
       if (person && !window.__selfRow && person.emp) { store.set('qg-admin-self', person.emp.id); pickPerson(ids); return; }   // 第一次选的就是「我本人」
       adminNote(); afterPerson();
     };
@@ -345,14 +346,15 @@ async function rosterIdentity() {
   } catch { /* 读不到 */ }
   return rosterMe;
 }
+function mgrPerson(u) { return u ? { id: null, name: u.name || '', emp: u, dept: '', post: '', rater: null, noRow: true } : null; }
 function adminNote() {
   const self = window.__selfRow, el = $('adminNote');
   if (!self) { el.innerHTML = `你能看到 ${khRows.length} 人的记录（管理员）。<b>第一次使用请在「人员」里选择你本人</b>，以后打开会自动定位到你。`; return; }
-  const viewingOther = person && person.id !== self.id;
+  const viewingOther = person && person.emp?.id !== self.emp?.id;
   el.innerHTML = viewingOther
     ? `正在查看 / 代填 <b>${esc(person.name)}</b> 的内容。<a href="#" id="backSelf">↩ 回到我本人</a>`
     : `你是管理员，能看到 ${khRows.length} 人的记录，可在「人员」里切换查看或代填。<a href="#" id="resetSelf" style="color:#8f959e">不是你本人？重新设置</a>`;
-  const b = $('backSelf'); if (b) b.onclick = ev => { ev.preventDefault(); person = self; $('person').value = self.id; adminNote(); afterPerson(); };
+  const b = $('backSelf'); if (b) b.onclick = ev => { ev.preventDefault(); person = self; $('person').value = self.noRow ? 'u:' + self.emp.id : self.id; adminNote(); afterPerson(); };
   const r = $('resetSelf'); if (r) r.onclick = ev => { ev.preventDefault(); store.set('qg-admin-self', null); window.__selfRow = null; pickPerson(window.__ids); };
 }
 async function pickPerson(ids) {
@@ -373,13 +375,20 @@ async function pickPerson(ids) {
   isAdmin = khRows.length > 1;
   if (isAdmin) {
     // 人力：打开时默认定位到「我本人」（第一次选过后记在本机），可以切换查看别人
+    // 下拉里除了总表里的人，还列出不在总表里的管理层（评价人 / 复核人），人力本人如果走月目标也在这里
+    const have = new Set(khRows.map(r => r.emp?.id).filter(Boolean)), mg = new Map();
+    for (const r of khRows) for (const u of [r.rater, r.reviewer]) if (u && u.id && !have.has(u.id)) mg.set(u.id, u);
+    window.__mgrs = [...mg.values()].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh'));
     const selfEmp = store.get('qg-admin-self');
-    const self = me || khRows.find(r => r.emp && r.emp.id === selfEmp) || null;
+    const self = me || (selfEmp && (khRows.find(r => r.emp && r.emp.id === selfEmp) || (mg.has(selfEmp) ? mgrPerson(mg.get(selfEmp)) : null))) || null;
     window.__selfRow = self;
+    const isSelf = (id) => self && (self.emp?.id === id);
     $('pickWrap').style.display = '';
-    $('person').innerHTML = (self ? '' : '<option value="">请选择你本人</option>') + khRows.map(r => `<option value="${r.id}">${esc(r.dept)} · ${esc(r.name)}${self && r.id === self.id ? '（我）' : ''}</option>`).join('');
+    $('person').innerHTML = (self ? '' : '<option value="">请选择你本人</option>') +
+      `<optgroup label="考核名单">${khRows.map(r => `<option value="${r.id}">${esc(r.dept)} · ${esc(r.name)}${isSelf(r.emp?.id) ? '（我）' : ''}</option>`).join('')}</optgroup>` +
+      (window.__mgrs.length ? `<optgroup label="管理层（只做评价 / 复核 / 部门目标）">${window.__mgrs.map(u => `<option value="u:${u.id}">管理层 · ${esc(u.name || '')}${isSelf(u.id) ? '（我）' : ''}</option>`).join('')}</optgroup>` : '');
     person = self;
-    if (self) $('person').value = self.id;
+    if (self) $('person').value = self.noRow ? 'u:' + self.emp.id : self.id;
     $('adminNote').style.display = '';
     adminNote();
   } else {
@@ -445,7 +454,7 @@ async function reload() {
     }));
     if (person.noRow) await resolveNoRow();
     await Promise.all([loadMyDepts(), loadWeeks(), loadAtt(), rosterIdentity()]);
-    if (person.noRow && myDepts.length) { const b = $('info').querySelector('b'); if (b) b.textContent = `你不在季度目标考核名单里（管理层按月目标考核）。这里处理下属的评价和复核，并填报 ${myDepts.join('、')} 的部门年度目标。`; }
+    if (person.noRow && myDepts.length) { const b = $('info').querySelector('b'); if (b) b.textContent = `你不在季度目标考核名单里（管理层按月目标考核）。这里处理下属的评价和复核，并填报 ${isAdmin ? '各部门（人力可代填）' : myDepts.join('、')} 的部门年度目标。`; }
     render();
   } catch (e) {
     toast('读取失败：' + (e.message || e), 'err', 0);
