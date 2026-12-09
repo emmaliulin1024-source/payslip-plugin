@@ -1389,7 +1389,7 @@ const DIR = { table: 'tblOtbpYM3ACXLeO', name: 'fldSe2olnd', user: 'fldb8FY9a0',
 const ROSTER = { table: 'tbl8LgVYdT3mjx6v', user: 'fldyWdryWf', depts: 'fldrYI2bkf' };
 
 let firstRendered = false, myDepts = [], dgDept = '', dgSub = 'form', dgForm = null, dgEditIdx = -1, dgList = [], directory = null, dgOptMap = null;
-const dgKey = () => `dg-draft:${person?.emp?.id || person?.id}:${year}:${dgDept}`;
+const dgKey = () => `dg-draft:${isAdmin ? 'hr' : (person?.emp?.id || person?.id)}:${year}:${dgDept}`;
 const newDraft = (keep = {}) => ({ uid: Math.random().toString(36).slice(2), category: keep.category || '', goalName: '', measure: '', belongTo: keep.belongTo || '', belongOther: !!keep.belongOther,
   dimension: '', bizIndicatorType: '', amount: '', currency: '', threeTier: {}, workNature: '', frequencyRule: '', deadlineType: '', serviceTarget: '', projectStage: '',
   responsible: [], supporters: [], deadline: '', milestones: [] });
@@ -1484,7 +1484,7 @@ async function renderDept() {
   const entry = ENTRY_OF(dgDept), submitted = dgAll.filter(g => g.year === year && g.dept === dgDept);
   const subs = [['form', '✏️ 逐条填写'], ['paste', '📋 粘贴导入'], ['list', `📦 待提交清单${dgList.length ? ` (${dgList.length})` : ''}`], ['done', `✅ 本部门已提交 (${submitted.length})`]];
   let h = `<div class="card"><div class="row"><label>部门</label><select id="dgDept">${myDepts.map(d => `<option ${d === dgDept ? 'selected' : ''}>${d}</option>`).join('')}</select>
-      <span class="tag tg-blue">${ENTRY_LABEL[entry]}</span><span class="hint">${year} 年度 · 填报人 ${esc(person?.emp?.name || person?.name || '')}</span></div>
+      <span class="tag tg-blue">${ENTRY_LABEL[entry]}</span><span class="hint">${year} 年度 · 填报人 ${isAdmin ? '人力（系统自动记录创建人）' : esc(person?.emp?.name || person?.name || '')}</span></div>
     ${!directory.length ? '<div class="admin">人员目录是空的，选不了负责人。请联系人力在「人力管理」里点「同步人员目录」。</div>' : ''}</div>
     <div class="chips">${subs.map(([k, n]) => `<button class="${k === dgSub ? 'on' : ''}" data-dgsub="${k}">${n}</button>`).join('')}</div>`;
   if (dgSub === 'form') h += dgFormHtml(entry);
@@ -1533,7 +1533,6 @@ function dgFormHtml(entry) {
     if (showFunc) {
       h += fld('工作性质', `<select data-k="workNature">${optList(['一次性', '周期性'], e.workNature)}</select>`, 1);
       if (e.workNature === '周期性') h += fld('频率与截止规则', `<input type="text" data-k="frequencyRule" value="${esc(e.frequencyRule)}" placeholder="例如：每月5日前、每季度末、每年3月">`, 1);
-      h += fld('服务对象或协同部门', `<input type="text" data-k="serviceTarget" value="${esc(e.serviceTarget)}">`);
     }
     h += fld('负责人', peopleHtml('responsible', e.responsible), 1);
     h += fld('监督或支持人', peopleHtml('supporters', e.supporters));
