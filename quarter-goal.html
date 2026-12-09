@@ -541,7 +541,7 @@ function render() {
   const rl = revList(), vl = reviewList(), todo = pendAtt() + pendConfirm(rl).length + pendRate(rl).length + pendRvGoal(vl).length + pendRvRes(vl).length;
   const modes = person.noRow ? [] : [['my', '🙋 我的目标', 0]];
   const ro = myRoster(), evalLike = !!(ro?.depts) || (person.noRow && !ro);   // 部门负责人；或身份不明的管理层（沿用原来的显示）
-  if (rl.length || vl.length || mySubs().length || (person.noRow && evalLike)) modes.push(['rev', '📝 待我处理', todo]);
+  if (rl.length || vl.length || mySubs().length || (person.noRow && evalLike)) modes.push(['rev', '📊 季评分', todo]);
   if (!person.noRow) modes.splice(1, 0, ['week', '📅 周目标', 0]);
   if (wsAll.some(w => w.year === year && w.rater && w.rater.id === person?.emp?.id) || mySubs().length || (person.noRow && evalLike && (rosterMe || isAdmin))) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
   if (myRoster()?.mRater) modes.push(['month', '📆 月度述职', 0]);
@@ -1480,7 +1480,7 @@ function attHtml() {
   if (!atQ) atQ = curQ();
   const due = attDue(atQ), list = subs.map(p => ({ p, r: atOf(p, atQ), st: qWeekStat(p, atQ) }));
   const doneN = list.filter(x => x.r?.done).length;
-  let h = `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>📊 季度评价 <span class="cnt">${doneN}/${subs.length}</span></div>
+  let h = `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>📊 季评分 <span class="cnt">${doneN}/${subs.length}</span></div>
     ${qChips(atQ, false, 'data-atq')}
     <div class="hint"><b>季度分 = 本季度周分平均 × 80% + 态度分 × 20%。</b>周分由每周打分自动汇总（员工没填周目标的周按 1 分计），季度目标完成情况由系统按关联的周目标统计（仅供参考）。季度末你只需要打态度分：5 项各 1–5 分，<b>打了 1、2、4、5 分时必须写典型事例</b>（时间＋做了什么＋结果）。员工能看到自己的分数和事例。</div>
     ${!due ? `<div class="hint" style="margin-top:4px">${atQ} 还没到季度末，季度最后两周起会在这里提醒。</div>` : ''}`;
@@ -1497,7 +1497,7 @@ function attHtml() {
         <div class="grp" style="margin-top:0">📅 周评分（${st.sc.length} 周已打分${st.leave ? `，休假 ${st.leave} 周不计` : ''}）　平均 <b class="score">${st.avg !== null ? st.avg.toFixed(2) : '—'}</b></div>
         <div class="m">${[...st.ws.filter(w => !st.missing.includes(w.seq)).map(w => [w.seq, w.leave ? '休假' : w.score > 0 ? w.score.toFixed(2) : '<span style="color:#d83931">未打分</span>']), ...st.missing.map(n => [n, `<span style="color:#b25c00">未填 ${MISS_SCORE}</span>`])]
           .sort((x, y) => x[0] - y[0]).map(([n, t]) => `W${pad(n)} ${t}`).join('　') || '这个季度还没有周记录'}</div>
-        ${st.unscored.length ? `<div class="cmt">还有 ${st.unscored.length} 周没打周分（${st.unscored.map(w => 'W' + pad(w.seq)).join('、')}），请先到「🗓️ 周评分」打完，才能提交季度评价。</div>` : ''}
+        ${st.unscored.length ? `<div class="cmt">还有 ${st.unscored.length} 周没打周分（${st.unscored.map(w => 'W' + pad(w.seq)).join('、')}），请先到「🗓️ 周评分」打完，才能提交季评分。</div>` : ''}
         ${st.missing.length ? `<div class="hint" style="color:#b25c00">有 ${st.missing.length} 周员工没有填周目标，每周按 ${MISS_SCORE} 分计入平均。</div>` : ''}
         <div class="grp">🎯 季度目标完成情况（系统统计，仅供参考）</div>${qGoalHtml(p, atQ, st.ws)}
         <div class="grp">🤝 态度评价</div>
@@ -1505,7 +1505,7 @@ function attHtml() {
           <span class="chips" style="margin:0">${[1, 2, 3, 4, 5].map(v => `<button class="${d.scores[i] === v ? 'on' : ''}" data-ats="${key}|${i}|${v}">${v}</button>`).join('')}</span></div>`).join('')}
         <div class="f"><small>典型事例${d.scores.some(s => s && s !== 3) ? ' *' : '（全部 3 分时可不填）'}</small><textarea data-atex="${key}" placeholder="例如：3 月 10 日主动牵头整理签证材料，提前 5 天完成，避免 2 人逾期">${esc(d.example)}</textarea></div>
         <div class="done" style="margin-top:8px">季度分 = 周分平均 ${st.avg !== null ? st.avg.toFixed(2) : '—'} × 80% + 态度分 ${a === null ? '—' : a.toFixed(2)} × 20% = <b class="score">${preview === null ? '—' : preview.toFixed(2)}</b></div>
-        <div class="actions"><button class="btn" data-atcancel>取消</button><button class="btn pri" data-atgo="${key}">${r ? '保存修改' : '提交季度评价'}</button></div></div>`;
+        <div class="actions"><button class="btn" data-atcancel>取消</button><button class="btn pri" data-atgo="${key}">${r ? '保存修改' : '提交季评分'}</button></div></div>`;
     }
   }
   return h + '</div>';
@@ -1537,7 +1537,7 @@ function bindAtt(V, rerender) {
         await atTbl.addRecords([{ fields: f }]);
       }
       delete atDraft[key]; atOpen = null;
-      { const qs = qScoreOf(st.avg, atAvg(d.scores)); toast(`已保存 ${p.name} ${atQ} 季度评价：态度 ${atAvg(d.scores).toFixed(2)}${qs !== null ? `，季度分 ${qs.toFixed(2)}` : ''}`, 'ok'); }
+      { const qs = qScoreOf(st.avg, atAvg(d.scores)); toast(`已保存 ${p.name} ${atQ} 季评分：态度 ${atAvg(d.scores).toFixed(2)}${qs !== null ? `，季度分 ${qs.toFixed(2)}` : ''}`, 'ok'); }
       await loadAtt(); render();
     } catch (e) { b.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
   });
@@ -1547,7 +1547,7 @@ function myAttHtml() {
   const mine = atAll.filter(r => r.year === year && person && ((person.emp && r.emp && r.emp.id === person.emp.id) || r.khIds.includes(person.id)) && r.done)
     .sort((a, b) => a.q.localeCompare(b.q));
   if (!mine.length) return '';
-  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>📊 我的季度评价</div>
+  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>📊 我的季评分</div>
     ${mine.map(r => `<div class="goal g-blue"><div><span class="tag tg-grey">${esc(r.q)}</span>${r.wAvg !== null ? `<span class="tag tg-blue">周分平均 ${r.wAvg.toFixed(2)}</span>` : ''}<span class="tag tg-purple">态度分 ${atAvg(r.scores).toFixed(2)}</span>${r.qScore !== null ? `<span class="tag tg-green">季度分 ${r.qScore.toFixed(2)}</span>` : ''}<span class="hint">评价人 ${esc(r.rater?.name || '')}</span></div>
       <div class="m" style="margin-top:4px">${AT_ITEMS.map(([, l], i) => `${l} <b>${r.scores[i]}</b>`).join('　')}</div>
       ${r.example ? `<div class="done">${esc(r.example)}</div>` : ''}</div>`).join('')}</div>`;
@@ -1558,7 +1558,7 @@ function hrAttHtml() {
   const people = khRows.filter(p => !hrDept || p.dept === hrDept);
   const miss = people.filter(p => !atAll.some(r => r.year === year && r.q === hrQ && r.done && ((p.emp && r.emp && r.emp.id === p.emp.id) || r.khIds.includes(p.id))));
   const by = {}; for (const p of miss) { const k = p.rater?.name || '未设置评价人'; (by[k] = by[k] || []).push(p.name); }
-  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>📊 ${hrQ} 季度评价 <span class="cnt">未评 ${miss.length} / ${people.length}</span></div>
+  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>📊 ${hrQ} 季评分 <span class="cnt">未评 ${miss.length} / ${people.length}</span></div>
     ${miss.length ? `<table class="tbl"><tr><th>评价人</th><th>人数</th><th>还没评的人</th></tr>${Object.entries(by).map(([k, arr]) => `<tr><td>${esc(k)}</td><td>${arr.length}</td><td>${esc(arr.join('、'))}</td></tr>`).join('')}</table>` : '<div class="empty">全部评完了 👍</div>'}</div>`;
 }
 
