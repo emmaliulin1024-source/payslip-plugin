@@ -324,18 +324,40 @@ async function init() {
 }
 function showFatal(t) { $('loading').style.display = 'none'; $('main').style.display = 'none'; $('info').innerHTML = `<div style="grid-column:1/-1;color:#d83931">${esc(t)}</div>`; }
 
-function pickPerson(ids) {
+/* 人力管理员 = 能读到「中方在职员工信息汇总表」（只开给人力）且能读到总表多人 */
+let hrFlag = null, rosterMe;
+async function canReadHR() {
+  try { const t = await bitable.base.getTableById('tblwtxnK6sgWXRCt'); const r = await t.getRecords({ pageSize: 1 }); return (r.records || []).length > 0; }
+  catch { return false; }
+}
+/* 评价人名单里只读得到一行 → 那一行就是本人 */
+async function rosterIdentity() {
+  if (rosterMe !== undefined) return rosterMe;
+  rosterMe = null;
+  try {
+    const t = await bitable.base.getTableById('tbl8LgVYdT3mjx6v'), res = await t.getRecords({ pageSize: 50 });
+    const us = (res.records || []).map(r => users(r.fields['fldyWdryWf'])[0]).filter(Boolean);
+    if (us.length === 1) rosterMe = us[0];
+  } catch { /* 读不到 */ }
+  return rosterMe;
+}
+async function pickPerson(ids) {
   khRows = window.__khAll.filter(r => r.year === year).sort((a, b) => (a.dept + a.name).localeCompare(b.dept + b.name, 'zh'));
+  if (hrFlag === null) hrFlag = khRows.length > 1 ? await canReadHR() : false;
+  const noRow = emp => { isAdmin = false; $('pickWrap').style.display = 'none'; $('adminNote').style.display = 'none';
+    person = { id: null, name: emp?.name || '', emp: emp || null, dept: '', post: '', rater: null, noRow: true }; afterPerson(); };
   me = khRows.find(r => r.emp && ids.has(r.emp.id)) || (khRows.length === 1 ? khRows[0] : null);
-  if (!khRows.length) {
-    // 管理层等不在总表里的人：不填自己的季度目标，只处理评价 / 复核
-    isAdmin = false; $('pickWrap').style.display = 'none'; $('adminNote').style.display = 'none';
-    person = { id: null, name: '', emp: null, dept: '', post: '', rater: null, noRow: true };
-    afterPerson(); return;
+  if (!khRows.length) { noRow(null); return; }   // 管理层等不在总表里的人：只处理评价 / 复核 / 部门目标
+  if (khRows.length > 1 && !hrFlag) {
+    // 能读到多人但不是人力：用评价人名单确认本人，只按本人身份打开
+    const rid = me?.emp || await rosterIdentity();
+    const mine = rid && khRows.find(r => r.emp && r.emp.id === rid.id);
+    if (mine) { isAdmin = false; $('pickWrap').style.display = 'none'; $('adminNote').style.display = 'none'; person = mine; afterPerson(); return; }
+    if (rid) { noRow(rid); return; }
+    showFatal('无法确认你的身份（你的权限能看到多人的考核记录，但不是人力）。请联系人力检查你的表格权限。'); return;
   }
   isAdmin = khRows.length > 1;
-  if (khRows.length > 1) {
-    // 能读到多人：只有人力（管理员）才会这样
+  if (isAdmin) {
     $('pickWrap').style.display = '';
     $('person').innerHTML = (me ? '' : '<option value="">请选择</option>') + khRows.map(r => `<option value="${r.id}" ${me && r.id === me.id ? 'selected' : ''}>${esc(r.dept)} · ${esc(r.name)}</option>`).join('');
     $('adminNote').style.display = '';
