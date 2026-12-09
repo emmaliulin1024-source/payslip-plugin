@@ -458,7 +458,7 @@ async function reload() {
       reviewer: users(r.f[F.QG.reviewer])[0] || null, reviewComment: text(r.f[F.QG.reviewComment]).trim(), resultReview: text(r.f[F.QG.resultReview]),
     }));
     if (person.noRow) await resolveNoRow();
-    await Promise.all([loadMyDepts(), loadWeeks(), loadAtt(), rosterIdentity()]);
+    await Promise.all([loadMyDepts(), loadWeeks(), loadAtt(), rosterIdentity(), isAdmin ? loadDirectory() : null]);
     if (person.noRow && myDepts.length) { const b = $('info').querySelector('b'); if (b) b.textContent = `你不在季度目标考核名单里（管理层按月目标考核）。这里处理下属的评价和复核，并填报 ${isAdmin ? '各部门（人力可代填）' : myDepts.join('、')} 的部门年度目标。`; }
     render();
   } catch (e) {
@@ -1778,6 +1778,119 @@ async function syncDirectory(btn) {
   btn.disabled = false; btn.textContent = '🔄 同步人员目录';
 }
 
+/* ===== 人力：人员交接（离职 / 调岗） ===== */
+let hoA = '', hoB = null, hoOff = new Set(), hoOpen = false;
+function hoPeople() {
+  const m = new Map(), add = u => { if (u && u.id && !m.has(u.id)) m.set(u.id, u); };
+  for (const g of dgAll) if (g.year === year) { g.owners.forEach(add); g.supports.forEach(add); }
+  for (const r of (window.__khAll || [])) if (r.year === year) { add(r.rater); add(r.reviewer); add(r.emp); }
+  for (const r of qgAll) if (r.year === year) { add(r.rater); add(r.reviewer); }
+  for (const w of wsAll) if (w.year === year) add(w.rater);
+  for (const a of atAll) if (a.year === year) add(a.rater);
+  return [...m.values()].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh'));
+}
+/* 把 A 的名字在里程碑「节点 — 日期 — 责任人」的责任人部分换成 B */
+function msReplace(raw, aName, bName) {
+  let changed = false;
+  const out = splitMilestones(raw, year).map(m => {
+    if (!m.names.includes(aName)) return m.line;
+    changed = true;
+    const names = [...new Set(m.names.map(n => n === aName ? bName : n))];
+    return `${m.node} — ${m.dateStr} — ${names.join('、')}`;
+  });
+  return changed ? out.join('\n') : null;
+}
+function hoItems() {
+  const A = hoPeople().find(u => u.id === hoA); if (!A) return [];
+  const items = [], has = (arr) => arr.some(u => u.id === A.id);
+  for (const g of dgAll.filter(g => g.year === year && g.status !== '已取消')) {
+    if (has(g.owners)) items.push({ key: 'dgo:' + g.id, grp: 'dg', label: g.title, sub: `${g.dept} · 责任人`, kind: 'dgOwner', g });
+    if (has(g.supports)) items.push({ key: 'dgs:' + g.id, grp: 'dg', label: g.title, sub: `${g.dept} · 监督或支持人`, kind: 'dgSupport', g });
+    if (splitMilestones(g.msRaw, year).some(m => m.names.includes(A.name))) items.push({ key: 'dgm:' + g.id, grp: 'dg', label: g.title, sub: `${g.dept} · 里程碑责任人`, kind: 'dgMs', g });
+  }
+  for (const r of (window.__khAll || []).filter(r => r.year === year)) {
+    if (r.rater?.id === A.id) items.push({ key: 'khr:' + r.id, grp: 'rel', label: r.name, sub: `${r.dept} · 总表评价人`, kind: 'khRater', r });
+    if (r.reviewer?.id === A.id) items.push({ key: 'khv:' + r.id, grp: 'rel', label: r.name, sub: `${r.dept} · 总表复核人`, kind: 'khReviewer', r });
+  }
+  for (const r of qgAll.filter(r => r.year === year && r.result !== '已核定')) {
+    if (r.rater?.id === A.id) items.push({ key: 'qgr:' + r.id, grp: 'flow', label: `${r.name} ${r.q}：${r.content}`, sub: '季度目标 · 评价人', kind: 'qgRater', r });
+    if (r.reviewer?.id === A.id) items.push({ key: 'qgv:' + r.id, grp: 'flow', label: `${r.name} ${r.q}：${r.content}`, sub: '季度目标 · 复核人', kind: 'qgReviewer', r });
+  }
+  for (const w of wsAll.filter(w => w.year === year && !scored(w) && w.rater?.id === A.id))
+    items.push({ key: 'ws:' + w.id, grp: 'flow', label: `${w.name} W${pad(w.seq || 0)}`, sub: '周记录 · 未打分', kind: 'ws', w });
+  for (const a of atAll.filter(a => a.year === year && !a.done && a.rater?.id === A.id))
+    items.push({ key: 'at:' + a.id, grp: 'flow', label: `${a.name} ${a.q}`, sub: '态度评价 · 未评完', kind: 'at', a });
+  return items;
+}
+function hoHtml() {
+  const ppl = hoPeople(), A = ppl.find(u => u.id === hoA), items = A ? hoItems() : [];
+  const grp = (g, title, note) => {
+    const arr = items.filter(i => i.grp === g); if (!arr.length) return '';
+    return `<div class="grp">${title}（${arr.length}）${note ? `<span class="hint">　${note}</span>` : ''}</div>` + arr.map(i =>
+      `<label class="row" style="margin:3px 0;align-items:flex-start"><input type="checkbox" data-ho="${i.key}" ${hoOff.has(i.key) ? '' : 'checked'}>
+        <span style="flex:1">${esc(i.label)} <span class="hint">${esc(i.sub)}</span></span></label>`).join('');
+  };
+  const n = items.filter(i => !hoOff.has(i.key)).length;
+  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#f54a45"></span>🔁 人员交接（离职 / 调岗）
+      <button class="link" id="hoToggle" style="margin-left:auto">${hoOpen ? '收起' : '展开'}</button></div>
+    ${!hoOpen ? '<div class="hint">有人离职或调岗时，把他负责的部门目标、评价关系一次性转给接手的人。</div>' : `
+    <div class="row"><label>交出的人</label><select id="hoA"><option value="">请选择</option>${ppl.map(u => `<option value="${u.id}" ${u.id === hoA ? 'selected' : ''}>${esc(u.name || '')}</option>`).join('')}</select></div>
+    <div class="row" style="margin-top:8px"><label>接手的人</label>${hoB ? `<span class="tag tg-blue">${esc(hoB.name)} <a id="hoBx" style="cursor:pointer">×</a></span>` : '<input type="text" id="hoBin" placeholder="输入姓名选择" style="width:160px" autocomplete="off">'}</div>
+    ${A ? (items.length ? `${grp('dg', '部门年度目标', '只替换此人，其他责任人不变')}${grp('rel', '评价关系（总表）', '以后新建的记录都会用新的评价人')}${grp('flow', '进行中的记录', '已核定、已打分的历史记录不改')}
+      <div class="actions"><button class="btn warn" id="hoGo" ${n && hoB ? '' : 'disabled'}>把勾选的 ${n} 项从 ${esc(A.name)} 换成 ${esc(hoB?.name || '…')}</button></div>`
+      : `<div class="empty">${year} 年没有和 ${esc(A.name)} 相关、需要交接的内容。</div>`) : ''}
+    <div class="hint" style="margin-top:6px">交接后请再手动处理：交出的人如果在「参数配置-评价人名单」里（负责部门），改成接手的人；离职员工自己在总表里的那一行，按原来的做法删除。</div>`}</div>`;
+}
+function bindHo(V) {
+  const t = $('hoToggle'); if (t) t.onclick = () => { hoOpen = !hoOpen; renderHr(); };
+  if (!hoOpen) return;
+  $('hoA').onchange = () => { hoA = $('hoA').value; hoOff = new Set(); renderHr(); };
+  const bin = $('hoBin'); if (bin) attachPicker(bin, p => { hoB = { id: p.id, name: p.name }; renderHr(); });
+  const bx = $('hoBx'); if (bx) bx.onclick = () => { hoB = null; renderHr(); };
+  V.querySelectorAll('[data-ho]').forEach(c => c.onchange = () => { c.checked ? hoOff.delete(c.dataset.ho) : hoOff.add(c.dataset.ho); renderHr(); });
+  const go = $('hoGo'); if (go) go.onclick = () => armThen(go, '确认替换？再点一次', async () => {
+    const A = hoPeople().find(u => u.id === hoA), B = hoB; if (!A || !B) return;
+    if (A.id === B.id) { toast('交出和接手是同一个人', 'err'); return; }
+    const sel = hoItems().filter(i => !hoOff.has(i.key));
+    const swap = list => { const out = list.filter(u => u.id !== A.id).map(u => ({ id: u.id })); if (!out.some(u => u.id === B.id)) out.push({ id: B.id }); return out; };
+    const dg = new Map(), kh = [], qg = [], ws = [], wi = [], at = [];
+    for (const i of sel) {
+      if (i.kind.startsWith('dg')) {
+        const f = dg.get(i.g.id) || {};
+        if (i.kind === 'dgOwner') f[F.DG.owner] = swap(i.g.owners);
+        if (i.kind === 'dgSupport') f[F.DG.support] = swap(i.g.supports);
+        if (i.kind === 'dgMs') { const v = msReplace(i.g.msRaw, A.name, B.name); if (v !== null) f[F.DG.milestones] = seg(v); }
+        dg.set(i.g.id, f);
+      }
+      if (i.kind === 'khRater') kh.push({ recordId: i.r.id, fields: { [F.KH.rater]: [{ id: B.id }] } });
+      if (i.kind === 'khReviewer') kh.push({ recordId: i.r.id, fields: { [F.KH.reviewer]: [{ id: B.id }] } });
+      if (i.kind === 'qgRater') qg.push({ recordId: i.r.id, fields: { [F.QG.rater]: [{ id: B.id }] } });
+      if (i.kind === 'qgReviewer') qg.push({ recordId: i.r.id, fields: { [F.QG.reviewer]: [{ id: B.id }] } });
+      if (i.kind === 'ws') { ws.push({ recordId: i.w.id, fields: { [WSF.rater]: [{ id: B.id }] } }); if (WIF.rater) for (const id of i.w.itemIds) wi.push({ recordId: id, fields: { [WIF.rater]: [{ id: B.id }] } }); }
+      if (i.kind === 'at') at.push({ recordId: i.a.id, fields: { [ATF.rater]: [{ id: B.id }] } });
+    }
+    /* 同一条季度目标可能同时改评价人和复核人，合并成一次写入 */
+    const merge = arr => { const m = new Map(); for (const r of arr) m.set(r.recordId, { recordId: r.recordId, fields: { ...(m.get(r.recordId)?.fields || {}), ...r.fields } }); return [...m.values()]; };
+    const put = async (t, recs) => { for (let k = 0; k < recs.length; k += 100) { const part = recs.slice(k, k + 100); if (typeof t.setRecords === 'function') await t.setRecords(part); else for (const r of part) await t.setRecord(r.recordId, { fields: r.fields }); } };
+    go.disabled = true;
+    try {
+      await put(tbl.DG, [...dg.entries()].map(([recordId, fields]) => ({ recordId, fields })));
+      await put(tbl.KH, merge(kh));
+      await put(tbl.QG, merge(qg));
+      if (ws.length) await put(wsTbl, ws);
+      if (wi.length) await put(wiTbl, wi);
+      if (at.length) await put(atTbl, at);
+      toast(`已交接 ${sel.length} 项：${A.name} → ${B.name}`, 'ok', 6000);
+      hoA = ''; hoB = null; hoOff = new Set();
+      const kh2 = await readTable('KH');
+      window.__khAll = kh2.map(r => ({ id: r.id, name: text(r.f[F.KH.name]).trim(), year: text(r.f[F.KH.year]), emp: users(r.f[F.KH.emp])[0] || null, dept: text(r.f[F.KH.dept]).trim(),
+        post: text(r.f[F.KH.post]).trim(), rater: users(r.f[F.KH.rater])[0] || null, reviewer: users(r.f[F.KH.reviewer])[0] || null }));
+      khRows = window.__khAll.filter(r => r.year === year).sort((a, b) => (a.dept + a.name).localeCompare(b.dept + b.name, 'zh'));
+      await reload();
+    } catch (e) { go.disabled = false; toast('交接失败：' + permHint(e) + '（已完成的部分不会回退，请刷新后查看剩余项再交接一次）', 'err', 0); }
+  });
+}
+
 /* ===== 人力管理 ===== */
 function renderHr() {
   if (!hrQ) hrQ = quarter;
@@ -1805,6 +1918,7 @@ function renderHr() {
       : (r.result === '已核定' ? `<div class="hint" style="margin-top:6px">已核定（得分 ${r.score !== null ? r.score.toFixed(2) : '—'}），不能再解锁</div>` : `<div class="actions"><button class="link" data-unlock="${r.id}">解锁</button></div>`)}</div>`).join('')).join('') : '<div class="empty">暂无</div>'}</div>`;
   h += hrWeekHtml();
   h += hrAttHtml();
+  h += hoHtml();
   h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#2ea121"></span>👥 人员目录</div>
     <div class="hint">部门负责人填部门目标时，「负责人」「监督或支持人」从人员目录里选。有新员工入职、离职或调岗后，点一下同步（只同步姓名、人员、部门三项）。</div>
     <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="btnSyncDir">🔄 同步人员目录</button></div></div>`;
@@ -1812,6 +1926,7 @@ function renderHr() {
   const V = $('viewHr');
   $('btnSyncDir').onclick = () => syncDirectory($('btnSyncDir'));
   bindHrWeek();
+  bindHo(V);
   V.querySelectorAll('[data-hq]').forEach(b => b.onclick = () => { hrQ = b.dataset.hq; renderHr(); });
   $('hrDept').onchange = () => { hrDept = $('hrDept').value; renderHr(); };
   $('btnLockAll').onclick = () => armThen($('btnLockAll'), `确认锁定 ${toLock.length} 条？再点一次`, () => doUpdate(toLock.map(r => r.id), { [F.QG.status]: sel(F.QG.status, '已锁定') }, `已锁定 ${toLock.length} 条`, $('btnLockAll')));
