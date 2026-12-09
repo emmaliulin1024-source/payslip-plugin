@@ -468,7 +468,13 @@ async function reload() {
     }));
     if (person.noRow) await resolveNoRow();
     await Promise.all([loadMyDepts(), loadWeeks(), loadAtt(), rosterIdentity(), loadMonthly(), isAdmin ? loadDirectory() : null]);
-    if (person.noRow && myDepts.length) { const b = $('info').querySelector('b'); if (b) b.textContent = `你不在季度目标考核名单里（管理层按月目标考核）。这里处理下属的评价和复核，并填报 ${isAdmin ? '各部门（人力可代填）' : myDepts.join('、')} 的部门年度目标。`; }
+    if (person.noRow) {
+      const b = $('info').querySelector('b'), ro = myRoster(), deptsTxt = isAdmin ? '各部门（人力可代填）' : myDepts.join('、');
+      const leader = ro && !ro.mRater && !ro.depts;
+      if (b) b.textContent = leader ? '你是公司领导，这里给管理层的月度述职打分。'
+        : ro?.mRater ? `你按月度述职考核（月度评价人：${ro.mRater.name || ''}）。${myDepts.length ? `这里还可以处理下属的评价，并填报 ${deptsTxt} 的部门年度目标。` : '这里填写每月目标和述职。'}`
+        : myDepts.length ? `你不在季度目标考核名单里。这里处理下属的评价和复核，并填报 ${deptsTxt} 的部门年度目标。` : b.textContent;
+    }
     render();
   } catch (e) {
     toast('读取失败：' + (e.message || e), 'err', 0);
@@ -509,11 +515,13 @@ function render() {
   const rl = revList(), vl = reviewList(), todo = pendAtt() + pendConfirm(rl).length + pendRate(rl).length + pendRvGoal(vl).length + pendRvRes(vl).length;
   const modes = person.noRow ? [] : [['my', '🙋 我的目标', 0]];
   const ro = myRoster(), evalLike = !!(ro?.depts) || (person.noRow && !ro);   // 部门负责人；或身份不明的管理层（沿用原来的显示）
-  if (rl.length || vl.length || isAdmin || mySubs().length || (person.noRow && evalLike)) modes.push(['rev', '📝 待我处理', todo]);
+  const adminSelf = isAdmin && (!window.__selfRow || person?.emp?.id === window.__selfRow?.emp?.id);   // 人力查看别人时，按那个人的身份显示页签
+  if (rl.length || vl.length || adminSelf || mySubs().length || (person.noRow && evalLike)) modes.push(['rev', '📝 待我处理', todo]);
   if (!person.noRow) modes.splice(1, 0, ['week', '📅 周目标', 0]);
-  if (isAdmin || rateWeeks().length || mySubs().length || (rosterMe && evalLike)) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
+  if (adminSelf || wsAll.some(w => w.year === year && w.rater && w.rater.id === person?.emp?.id) || mySubs().length || (person.noRow && evalLike && (rosterMe || isAdmin))) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
   if (myRoster()?.mRater) modes.push(['month', '📆 月度述职', 0]);
-  if (mRateList().length) modes.push(['mrate', '📆 月度评分', mPend()]);
+  const isMRater = mRateList().length || (rosterAll || []).some(r => r.mRater && r.mRater.id === person?.emp?.id) || (ro && !ro.mRater && !ro.depts);   // 公司领导：名单里只有自己一行、没有月度评价人也不负责部门
+  if (isMRater) modes.push(['mrate', '📆 月度评分', mPend()]);
   if (myDepts.length) modes.push(['dept', '🏢 部门年度目标', 0]);
   if (isAdmin) modes.push(['hr', '🔒 人力管理', 0]);
   if (!firstRendered) { firstRendered = true; if (myDepts.length && !todo && (person.noRow || isAdmin === false)) mode = 'dept'; }   // 部门负责人没有待办时，先打开部门年度目标
