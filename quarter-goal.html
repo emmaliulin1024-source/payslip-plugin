@@ -352,9 +352,10 @@ function adminNote() {
   if (!self) { el.innerHTML = `你能看到 ${khRows.length} 人的记录（管理员）。<b>第一次使用请在「人员」里选择你本人</b>，以后打开会自动定位到你。`; return; }
   const viewingOther = person && person.emp?.id !== self.emp?.id;
   el.innerHTML = viewingOther
-    ? `正在查看 / 代填 <b>${esc(person.name)}</b> 的内容。<a href="#" id="backSelf">↩ 回到我本人</a>`
+    ? `正在查看 / 代填 <b>${esc(person.name)}</b> 的内容。<a href="#" id="backSelf">↩ 回到我本人（${esc(self.name)}）</a>　<a href="#" id="setSelf" style="color:#8f959e">把 ${esc(person.name)} 设为我本人</a>`
     : `你是管理员，能看到 ${khRows.length} 人的记录，可在「人员」里切换查看或代填。<a href="#" id="resetSelf" style="color:#8f959e">不是你本人？重新设置</a>`;
   const b = $('backSelf'); if (b) b.onclick = ev => { ev.preventDefault(); person = self; $('person').value = self.noRow ? 'u:' + self.emp.id : self.id; adminNote(); afterPerson(); };
+  const ss = $('setSelf'); if (ss) ss.onclick = ev => { ev.preventDefault(); if (person?.emp) { store.set('qg-admin-self', person.emp.id); pickPerson(window.__ids); } };
   const r = $('resetSelf'); if (r) r.onclick = ev => { ev.preventDefault(); store.set('qg-admin-self', null); window.__selfRow = null; pickPerson(window.__ids); };
 }
 async function pickPerson(ids) {
