@@ -64,6 +64,11 @@
   .draft .f { margin-top: 10px; }
   .draft .f > small { color: #646a73; display: block; margin-bottom: 4px; font-size: 13px; font-weight: 500; }
   .draft input[type=text] { width: 100%; }
+  #viewDept .f { margin-top: 10px; }
+  #viewDept .f > small { color: #646a73; display: block; margin-bottom: 4px; font-size: 13px; font-weight: 500; }
+  #viewDept .f > input[type=text], #viewDept .f > textarea, #viewDept .f > select { width: 100%; }
+  #viewDept .row .f { margin-top: 0; }
+  #viewDept .ppl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
   .cmt { background: #fff0f0; border-radius: 8px; padding: 8px 10px; margin-top: 8px; font-size: 13px; color: #c02a2a; }
   .done { background: #f2fbf0; border-radius: 8px; padding: 8px 10px; margin-top: 8px; font-size: 13px; line-height: 1.8; }
@@ -137,6 +142,7 @@
   </div>
   </div>
   <div id="viewRev" style="display:none"></div>
+  <div id="viewDept" style="display:none"></div>
   <div id="viewHr" style="display:none"></div>
 </div>
 <div id="loading" class="empty">正在读取……</div>
@@ -291,8 +297,8 @@ async function init() {
       rater: users(r.f[F.KH.rater])[0] || null, reviewer: users(r.f[F.KH.reviewer])[0] || null,
     }));
     window.__khAll = allKh;
-    const years = [...new Set(allKh.map(r => r.year).filter(Boolean))].sort();
-    if (!years.length) { showFatal('没有找到你的考核记录。请联系人力确认你已在本年度考核名单里。'); return; }
+    let years = [...new Set(allKh.map(r => r.year).filter(Boolean))].sort();
+    if (!years.length) years = Object.keys(optMap[F.QG.year] || OPT_FALLBACK[F.QG.year]).sort();   // 管理层：总表里没有本人，只做评价/复核
     const now = new Date(), cy = now.getFullYear();
     const want = String(now.getMonth() >= 10 ? cy + 1 : cy);   // 11、12 月默认填下一年
     year = years.includes(want) ? want : (years.find(y => +y >= cy) || years[years.length - 1]);
@@ -310,7 +316,12 @@ function showFatal(t) { $('loading').style.display = 'none'; $('main').style.dis
 function pickPerson(ids) {
   khRows = window.__khAll.filter(r => r.year === year).sort((a, b) => (a.dept + a.name).localeCompare(b.dept + b.name, 'zh'));
   me = khRows.find(r => r.emp && ids.has(r.emp.id)) || (khRows.length === 1 ? khRows[0] : null);
-  if (!khRows.length) { showFatal(`${year} 年的考核名单里没有你的记录。请联系人力。`); return; }
+  if (!khRows.length) {
+    // 管理层等不在总表里的人：不填自己的季度目标，只处理评价 / 复核
+    isAdmin = false; $('pickWrap').style.display = 'none'; $('adminNote').style.display = 'none';
+    person = { id: null, name: '', emp: null, dept: '', post: '', rater: null, noRow: true };
+    afterPerson(); return;
+  }
   isAdmin = khRows.length > 1;
   if (khRows.length > 1) {
     // 能读到多人：只有人力（管理员）才会这样
@@ -328,11 +339,34 @@ function pickPerson(ids) {
 
 async function afterPerson() {
   if (!person) { $('info').innerHTML = '<div class="hint" style="grid-column:1/-1">请选择人员</div>'; $('main').style.display = 'none'; $('loading').style.display = 'none'; return; }
+  if (person.noRow) { $('info').innerHTML = ''; quarter = 'Q1'; drafts = []; mode = 'rev'; await reload(); return; }
   $('info').innerHTML = `<div><span class="ic ic-blue">👤</span><span><small>姓名</small><b>${esc(person.name)}</b></span></div><div><span class="ic ic-green">🏢</span><span><small>${esc(person.dept || '部门')}</small><b>${esc(person.post || '—')}</b></span></div><div><span class="ic ic-orange">✅</span><span><small>评价人</small><b>${esc(person.rater?.name || '未设置')}</b></span></div>`;
   const cy = new Date().getFullYear();
   quarter = (+year === cy) ? quarterOf(Date.now()) : 'Q1';
   drafts = store.get(draftKey()) || [];
   await reload();
+}
+async function resolveNoRow() {
+  // 1) 「参数配置-评价人名单」里只读得到本人那一行时，用它确定身份（最可靠）
+  if (!person.emp) {
+    try {
+      const t = await bitable.base.getTableById('tbl8LgVYdT3mjx6v');
+      const res = await t.getRecords({ pageSize: 20 });
+      const us = (res.records || []).map(r => users(r.fields['fldyWdryWf'])[0]).filter(Boolean);
+      if (us.length === 1) person.emp = us[0];
+    } catch { /* 没有这张表的权限，用下面的办法 */ }
+  }
+  // 2) 当前用户 ID；3) 所有可读记录都指向的同一个评价人/复核人
+  const cand = new Map();
+  for (const r of qgAll) for (const u of [r.rater, r.reviewer]) if (u && u.id) cand.set(u.id, u);
+  let u = person.emp || [...cand.values()].find(x => window.__ids && window.__ids.has(x.id));
+  if (!u && qgAll.length) {
+    const cover = [...cand.values()].filter(x => qgAll.every(r => r.rater?.id === x.id || r.reviewer?.id === x.id));
+    if (cover.length === 1) u = cover[0];
+  }
+  if (person.emp) u = person.emp;
+  if (u) { person.emp = u; person.name = u.name || ''; }
+  $('info').innerHTML = `<div style="grid-column:1/-1"><span class="ic ic-blue">👤</span><span><small>${esc(person.name || '当前用户')}</small><b>你不在季度目标考核名单里（管理层按月目标考核），这里只处理下属的评价和复核。</b></span></div>`;
 }
 const draftKey = () => `qg-draft:${person?.id}:${year}`;
 
@@ -345,6 +379,7 @@ async function reload() {
       measure: text(r.f[F.DG.measure]).trim(), owners: users(r.f[F.DG.owner]), supports: users(r.f[F.DG.support]),
       deadline: num(r.f[F.DG.deadline]), status: text(r.f[F.DG.status]), msRaw: text(r.f[F.DG.milestones]),
       nature: text(r.f[F.DG.nature]), freq: text(r.f[F.DG.freq]),
+      category: text(r.f['fldjJfEoNz']).trim(), belong: text(r.f['fldottVFL8']).trim(), dim: text(r.f['fldF8o4yad']).trim(),
     }));
     qgAll = qg.map(r => ({
       id: r.id, content: text(r.f[F.QG.content]).trim(), year: text(r.f[F.QG.year]), q: text(r.f[F.QG.q]),
@@ -356,6 +391,9 @@ async function reload() {
       rater: users(r.f[F.QG.rater])[0] || null, dgText: linkText(r.f[F.QG.dgLink]),
       reviewer: users(r.f[F.QG.reviewer])[0] || null, reviewComment: text(r.f[F.QG.reviewComment]).trim(), resultReview: text(r.f[F.QG.resultReview]),
     }));
+    if (person.noRow) await resolveNoRow();
+    await loadMyDepts();
+    if (person.noRow && myDepts.length) { const b = $('info').querySelector('b'); if (b) b.textContent = `你不在季度目标考核名单里（管理层按月目标考核）。这里处理下属的评价和复核，并填报 ${myDepts.join('、')} 的部门年度目标。`; }
     render();
   } catch (e) {
     toast('读取失败：' + (e.message || e), 'err', 0);
@@ -394,19 +432,22 @@ function render() {
   $('main').style.display = '';
   $('yrTag').textContent = year + ' 年度';
   const rl = revList(), vl = reviewList(), todo = pendConfirm(rl).length + pendRate(rl).length + pendRvGoal(vl).length + pendRvRes(vl).length;
-  const modes = [['my', '🙋 我的目标', 0]];
-  if (rl.length || vl.length || isAdmin) modes.push(['rev', '📝 待我处理', todo]);
+  const modes = person.noRow ? [] : [['my', '🙋 我的目标', 0]];
+  if (rl.length || vl.length || isAdmin || person.noRow) modes.push(['rev', '📝 待我处理', todo]);
+  if (myDepts.length) modes.push(['dept', '🏢 部门年度目标', 0]);
   if (isAdmin) modes.push(['hr', '🔒 人力管理', 0]);
-  if (!modes.some(m => m[0] === mode)) mode = 'my';
-  $('modeBar').style.display = modes.length > 1 ? '' : 'none';
+  if (!modes.some(m => m[0] === mode)) mode = modes[0]?.[0] || 'my';
+  $('modeBar').style.display = modes.length > 1 || person.noRow ? '' : 'none';
   $('modeBar').innerHTML = modes.map(([k, n, c]) => `<button class="${k === mode ? 'on' : ''}" data-mode="${k}">${n}${c ? `<span class="badge">${c}</span>` : ''}</button>`).join('');
   $('modeBar').querySelectorAll('button').forEach(b => b.onclick = () => { mode = b.dataset.mode; render(); });
   $('viewMy').style.display = mode === 'my' ? '' : 'none';
   $('viewRev').style.display = mode === 'rev' ? '' : 'none';
   $('viewHr').style.display = mode === 'hr' ? '' : 'none';
+  $('viewDept').style.display = mode === 'dept' ? '' : 'none';
   if (mode === 'my') { renderDG(); renderTabs(); renderQG(); renderDrafts(); }
   if (mode === 'rev') renderRev();
   if (mode === 'hr') renderHr();
+  if (mode === 'dept') renderDept();
 }
 
 function renderDG() {
@@ -808,6 +849,370 @@ async function doUpdate(ids, fields, okText, btn) {
   } catch (e) { if (btn) btn.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
 }
 
+/* ===== 部门年度目标（部门负责人） ===== */
+const DEPT_ALL = ['卢恩项目部', '萨卡项目部', '房建项目部', '机场道路桥梁项目部', '运营部', '电力', '人力资源部', '综合管理部', '财务管理部', '市场部合同组', '市场部销售组'];
+const ENTRY_OF = d => ['人力资源部', '综合管理部', '财务管理部'].includes(d) ? 'functional' : ['市场部合同组', '市场部销售组'].includes(d) ? 'market' : 'project';
+const ENTRY_LABEL = { project: '项目部入口', functional: '职能部门入口', market: '市场部入口' };
+const BELONG = {
+  萨卡项目部: ['萨卡项目', '卡钦养护', '卡钦地磅站', '莫坎博项目'], 机场道路桥梁项目部: ['西方省80KM项目', '恩多拉机场项目', '卢萨卡LILAYI道路项目'],
+  房建项目部: ['恩多拉肿瘤医院', '卫星接收站', '赞大办公楼', '钦萨利酒店二期', '萨卡尼亚口岸', '莫坎博口岸'],
+  卢恩项目部: ['卢恩项目整体', 'LN-TJ-01', 'LN-TJ-02', 'LN-TJ-03', '道路维护养护'], 运营部: ['卡钦站', '卢恩站', '总部及运营中心'], 电力: [],
+  人力资源部: ['招聘', '合同管理', '假勤管理', '离职管理', '签证办理', '岗位标准', '员工培训', '员工鉴定', '目标绩效', '晋升', '薪酬', '合规注册与申报', '合规检查', '人事数据', '关系维护', '人事档案'],
+  综合管理部: ['车辆管理', '物业管理', '当地员工管理', '行政管理', '厨房管理', '信息化管理', '降本增效'],
+  财务管理部: ['项目开发', 'TKC财务管理', 'MOIC财务管理', '收费运营支持', '成套和国际催收欠款', '成套EPC项目执行协同', 'AVIC风险防范及财务管理', '公共关系'],
+  市场部合同组: ['卢恩CA', '卡钦TKC', '萨卡口岸(JASWIN)', '莫坎博口岸(JASWORLD)', 'MOIC', 'PPP项目开发'],
+  市场部销售组: ['卢恩CA', '卡钦TKC', '萨卡口岸(JASWIN)', '莫坎博口岸(JASWORLD)', 'MOIC', 'PPP项目开发'],
+};
+const DIM_PROJECT = ['经营指标', '进度', '质量', '安全环保', '设计', '合同计量与账单', '收汇管理', '征地拆迁', '分包管理', '免税与税务', '劳工管理', '验收交验', '索赔变更', '养护', '成本投资控制', '关系维护', '现场与资料管理'];
+const DIM_OPS = ['收费运营', '预存收款', '内部审计', 'ETC', '设施维护', '后勤保障'];
+const DIM_MGMT = ['流程建设', '培训与辅导', '员工鉴定与晋升', '档案管理', '属地化', '绩效管理', '周期性管理', '其他'];
+const DIM_MARKET = ['CA协议执行', 'CA协议生效', '补充协议签署', 'SI签发', '调价/变更', 'EPC合同执行', '执行服务协议', '项目运营', '项目维护', '项目融资', '项目开发', '投标', '合同评审', '法务', '日常工作', '其他'];
+const STAGES = ['建议书', '立项', '招投标', '谈判', '签约', '生效', '融资'];
+const BIZ_TYPES = ['交付', '收汇', '产值', '签约', '成本'];
+const CURRENCIES = ['USD', 'ZMW'];
+const DGF = { title: 'fldPq0sv5H', year: 'fld1NOltrL', dept: 'fldkXz3gxE', measure: 'fldo14U1DY', owner: 'fldzfkQrtY', deadline: 'fldlj2PAHf',
+  status: 'fldr54PXob', milestones: 'fldhO1sO2r', support: 'fldXZtLZGu', nature: 'fldOWTSutP', freq: 'fld8HvwbfA', entry: 'fldeIep0kX', category: 'fldjJfEoNz',
+  belong: 'fldottVFL8', dim: 'fldF8o4yad', biz: 'fldC7TwXTa', amount: 'fld6Xvkz0N', currency: 'fldU2uOzAz', three: 'fldrUxf45U', stage: 'fld4VdWuPy',
+  service: 'fldCWtatXD', dlType: 'fldMaYRpcg', reporter: 'fldLmGlvZn' };
+const DIR = { table: 'tblOtbpYM3ACXLeO', name: 'fldSe2olnd', user: 'fldb8FY9a0', dept: 'fldFljCNDn' };
+const ROSTER = { table: 'tbl8LgVYdT3mjx6v', user: 'fldyWdryWf', depts: 'fldrYI2bkf' };
+
+let myDepts = [], dgDept = '', dgSub = 'form', dgForm = null, dgEditIdx = -1, dgList = [], directory = null, dgOptMap = null;
+const dgKey = () => `dg-draft:${person?.emp?.id || person?.id}:${year}:${dgDept}`;
+const newDraft = (keep = {}) => ({ uid: Math.random().toString(36).slice(2), category: keep.category || '', goalName: '', measure: '', belongTo: keep.belongTo || '', belongOther: !!keep.belongOther,
+  dimension: '', bizIndicatorType: '', amount: '', currency: '', threeTier: {}, workNature: '', frequencyRule: '', deadlineType: '', serviceTarget: '', projectStage: '',
+  responsible: [], supporters: [], deadline: '', milestones: [] });
+
+async function loadMyDepts() {
+  if (isAdmin) { myDepts = DEPT_ALL.slice(); return; }
+  myDepts = [];
+  if (!person?.emp) return;
+  try {
+    const t = await bitable.base.getTableById(ROSTER.table);
+    const res = await t.getRecords({ pageSize: 50 });
+    for (const r of res.records || []) {
+      const u = users(r.fields[ROSTER.user])[0];
+      if (u && u.id === person.emp.id) myDepts = text(r.fields[ROSTER.depts]).split(/[、,，\/;；\s]+/).map(s => s.trim()).filter(d => DEPT_ALL.includes(d));
+    }
+  } catch { /* 不是部门负责人 */ }
+}
+async function loadDirectory(force) {
+  if (directory && !force) return directory;
+  try {
+    const t = await bitable.base.getTableById(DIR.table);
+    const out = []; let pageToken;
+    do {
+      const res = await t.getRecords({ pageSize: 5000, pageToken });
+      for (const r of res.records || []) { const u = users(r.fields[DIR.user])[0]; if (u) out.push({ rid: r.recordId, id: u.id, name: text(r.fields[DIR.name]).trim() || u.name, dept: text(r.fields[DIR.dept]).trim() }); }
+      pageToken = res.hasMore ? res.pageToken : undefined;
+    } while (pageToken);
+    directory = out;
+  } catch { directory = []; }
+  return directory;
+}
+async function loadDgOptions() {
+  if (dgOptMap) return;
+  dgOptMap = {};
+  try { for (const m of await tbl.DG.getFieldMetaList()) if (m.property?.options) dgOptMap[m.id] = Object.fromEntries(m.property.options.map(o => [o.name, o.id])); } catch {}
+}
+const DG_OPT_FALLBACK = {
+  fld1NOltrL: { 2027: 'optte6sVwr', 2028: 'optqUzS5tN', 2029: 'optwPmYruG', 2030: 'optrEX0ZcY', 2031: 'optoqS1QN6', 2032: 'optyaUB3JG' },
+  fldkXz3gxE: { 运营部: 'optBPZa3Tp', 机场道路桥梁项目部: 'opthlM13tL', 卢恩项目部: 'opt8MyxazC', 萨卡项目部: 'opt05Wna2Y', 房建项目部: 'optsyx0O3A', 市场部合同组: 'optVbXQsqq',
+    市场部销售组: 'opt5eUjsrz', 综合管理部: 'opt8W7RT1G', 财务管理部: 'optbnBQa3i', 人力资源部: 'optxrD8SQb', 电力: 'optH9Odtw0' },
+  fldr54PXob: { 未开始: 'optOyTn1XS', 进行中: 'optCShy6mF', 已完成: 'optiYZHjNl', 已取消: 'optrN6FdNa' },
+};
+const dgSel = (fid, name) => { const id = dgOptMap?.[fid]?.[name] || DG_OPT_FALLBACK[fid]?.[name]; return id ? { id, text: String(name) } : null; };
+
+function dgValidate(e, entry) {
+  const n = [];
+  if (!e.category) n.push('分类');
+  if (!e.goalName.trim()) n.push('目标名称');
+  if (!e.measure.trim()) n.push('衡量标准');
+  if (!e.responsible.length) n.push('负责人');
+  if (e.category === '管理目标' && !e.dimension) n.push('维度');
+  if (e.category === '业务目标') {
+    if (!e.belongTo.trim()) n.push('归属');
+    if (entry === 'project' && !e.dimension) n.push('管理维度');
+    if (entry === 'market') { if (!e.dimension) n.push('事项类型'); if (!e.milestones.length) n.push('里程碑'); if (e.milestones.some(m => !m.date)) n.push('里程碑日期'); }
+    if (entry === 'functional') { if (!e.workNature) n.push('工作性质'); if (e.workNature === '周期性' && !e.frequencyRule.trim()) n.push('频率与截止规则'); }
+  }
+  return n;
+}
+function dgFields(e) {
+  const entry = ENTRY_OF(dgDept);
+  const f = { [DGF.year]: dgSel(DGF.year, year), [DGF.dept]: dgSel(DGF.dept, dgDept), [DGF.entry]: seg(ENTRY_LABEL[entry]), [DGF.category]: seg(e.category),
+    [DGF.title]: seg(e.goalName.trim()), [DGF.measure]: seg(e.measure.trim()), [DGF.status]: dgSel(DGF.status, '未开始') };
+  if (person?.emp && !isAdmin) f[DGF.reporter] = [{ id: person.emp.id }];   // 人力代填时不写填报人（系统会记录创建人）
+  if (e.responsible.length) f[DGF.owner] = e.responsible.map(u => ({ id: u.id }));
+  if (e.supporters.length) f[DGF.support] = e.supporters.map(u => ({ id: u.id }));
+  if (e.deadline) f[DGF.deadline] = fromIso(e.deadline);
+  const ms = e.milestones.filter(m => m.node || m.date || m.person).map(m => `${m.node || ''} — ${m.date || ''} — ${m.person || ''}`).join('\n');
+  if (ms.trim()) f[DGF.milestones] = seg(ms);
+  if (e.belongTo) f[DGF.belong] = seg(e.belongTo);
+  if (e.dimension) f[DGF.dim] = seg(e.dimension);
+  if (e.bizIndicatorType) f[DGF.biz] = seg(e.bizIndicatorType);
+  const amt = parseFloat(e.amount); if (!isNaN(amt)) f[DGF.amount] = amt;
+  if (e.currency) f[DGF.currency] = seg(e.currency);
+  const t = []; if (e.threeTier.baseline) t.push(`保底：${e.threeTier.baseline}`); if (e.threeTier.target) t.push(`目标：${e.threeTier.target}`); if (e.threeTier.challenge) t.push(`挑战：${e.threeTier.challenge}`);
+  if (t.length) f[DGF.three] = seg(t.join('；'));
+  if (e.workNature) f[DGF.nature] = seg(e.workNature);
+  if (e.frequencyRule) f[DGF.freq] = seg(e.frequencyRule);
+  if (e.deadlineType || e.deadline) f[DGF.dlType] = seg(e.deadlineType || '具体日期');
+  if (e.serviceTarget) f[DGF.service] = seg(e.serviceTarget);
+  if (e.projectStage) f[DGF.stage] = seg(e.projectStage);
+  for (const k of Object.keys(f)) if (f[k] === null) delete f[k];
+  return f;
+}
+
+async function renderDept() {
+  const V = $('viewDept');
+  if (!myDepts.length) { V.innerHTML = '<div class="card"><div class="empty">你不是部门负责人，没有需要填报的部门目标。</div></div>'; return; }
+  if (!dgDept || !myDepts.includes(dgDept)) { dgDept = myDepts[0]; dgList = store.get(dgKey()) || []; dgForm = null; }
+  if (!dgForm) dgForm = newDraft();
+  await Promise.all([loadDirectory(), loadDgOptions()]);
+  const entry = ENTRY_OF(dgDept), submitted = dgAll.filter(g => g.year === year && g.dept === dgDept);
+  const subs = [['form', '✏️ 逐条填写'], ['paste', '📋 粘贴导入'], ['list', `📦 待提交清单${dgList.length ? ` (${dgList.length})` : ''}`], ['done', `✅ 本部门已提交 (${submitted.length})`]];
+  let h = `<div class="card"><div class="row"><label>部门</label><select id="dgDept">${myDepts.map(d => `<option ${d === dgDept ? 'selected' : ''}>${d}</option>`).join('')}</select>
+      <span class="tag tg-blue">${ENTRY_LABEL[entry]}</span><span class="hint">${year} 年度 · 填报人 ${esc(person?.emp?.name || person?.name || '')}</span></div>
+    ${!directory.length ? '<div class="admin">人员目录是空的，选不了负责人。请联系人力在「人力管理」里点「同步人员目录」。</div>' : ''}</div>
+    <div class="chips">${subs.map(([k, n]) => `<button class="${k === dgSub ? 'on' : ''}" data-dgsub="${k}">${n}</button>`).join('')}</div>`;
+  if (dgSub === 'form') h += dgFormHtml(entry);
+  if (dgSub === 'paste') h += dgPasteHtml();
+  if (dgSub === 'list') h += dgListHtml(entry);
+  if (dgSub === 'done') h += dgDoneHtml(submitted);
+  V.innerHTML = h;
+  $('dgDept').onchange = () => { dgDept = $('dgDept').value; dgList = store.get(dgKey()) || []; dgForm = newDraft(); dgEditIdx = -1; renderDept(); };
+  V.querySelectorAll('[data-dgsub]').forEach(b => b.onclick = () => { dgSub = b.dataset.dgsub; renderDept(); });
+  if (dgSub === 'form') bindDgForm(entry);
+  if (dgSub === 'paste') bindDgPaste(entry);
+  if (dgSub === 'list') bindDgList(entry);
+}
+
+function optList(arr, cur, ph = '请选择') { return `<option value="">${ph}</option>` + arr.map(o => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join(''); }
+function peopleHtml(key, list) {
+  return `<div class="ppl" data-ppl="${key}">${list.map((u, i) => `<span class="tag tg-blue">${esc(u.name)} <a data-prm="${key}:${i}" style="cursor:pointer">×</a></span>`).join('')}
+    <input type="text" list="dirList" placeholder="输入姓名选择" data-padd="${key}" style="width:140px"></div>`;
+}
+function dgFormHtml(entry) {
+  const e = dgForm, biz = e.category === '业务目标', mgmt = e.category === '管理目标';
+  const belongOpts = BELONG[dgDept] || [];
+  const dims = mgmt ? DIM_MGMT : entry === 'project' ? (dgDept === '运营部' ? DIM_PROJECT.concat(DIM_OPS) : DIM_PROJECT) : entry === 'market' ? DIM_MARKET : [];
+  const dimLabel = mgmt ? '维度' : entry === 'project' ? '管理维度' : entry === 'market' ? '事项类型' : '维度（可选）';
+  const belongLabel = entry === 'project' ? '子项目（归属）' : entry === 'functional' ? '业务板块（归属）' : '项目/合同主体（归属）';
+  const showBiz = entry === 'project' && biz && e.dimension === '经营指标';
+  const showMarketAmt = entry === 'market' && biz;
+  const showStage = entry === 'market' && biz && (['项目开发', '项目融资'].includes(e.dimension) || e.belongTo === 'PPP项目开发');
+  const showFunc = entry === 'functional' && biz;
+  const fld = (label, inner, req) => `<div class="f"><small>${label}${req ? ' *' : ''}</small>${inner}</div>`;
+  let h = `<div class="card"><div class="sec-title"><span class="bar"></span>${dgEditIdx >= 0 ? '✏️ 修改清单中的目标' : '➕ 新增一条部门目标'}</div>
+    ${entry === 'project' ? '<div class="hint">💡 请先按子项目分别填写「交付」「收汇」两项经营指标，再填其他维度。</div>' : ''}
+    <datalist id="dirList">${(directory || []).map(p => `<option value="${esc(p.name)}">${esc(p.dept)}</option>`).join('')}</datalist>
+    ${fld('分类', `<div class="row"><label><input type="radio" name="dgcat" value="业务目标" ${biz ? 'checked' : ''}> 业务目标</label><label><input type="radio" name="dgcat" value="管理目标" ${mgmt ? 'checked' : ''}> 管理目标</label></div>`, 1)}`;
+  if (e.category) {
+    h += fld('目标名称', `<input type="text" data-k="goalName" value="${esc(e.goalName)}" placeholder="请输入目标名称">`, 1);
+    h += fld('衡量标准或目标值', `<textarea data-k="measure" placeholder="尽量量化：数量、金额、完成时间等">${esc(e.measure)}</textarea>`, 1);
+    if (biz) h += fld(belongLabel, (belongOpts.length ? `<select data-k="belongSel">${optList(belongOpts.concat(['其他（手填）']), e.belongOther ? '其他（手填）' : e.belongTo)}</select>` : '') +
+      (e.belongOther || !belongOpts.length ? `<input type="text" data-k="belongTo" value="${esc(e.belongTo)}" placeholder="手动填写归属" style="margin-top:6px">` : ''), 1);
+    h += fld(dimLabel, dims.length ? `<select data-k="dimension">${optList(dims, e.dimension)}</select>` : `<input type="text" data-k="dimension" value="${esc(e.dimension)}">`, dimLabel !== '维度（可选）');
+    if (showBiz) h += `<div class="draft"><div class="row">${fld('经营指标类型', `<select data-k="bizIndicatorType">${optList(BIZ_TYPES, e.bizIndicatorType)}</select>`)}
+        ${fld('币种', `<select data-k="currency">${optList(CURRENCIES, e.currency)}</select>`)}${fld('金额（万）', `<input type="number" data-k="amount" value="${esc(e.amount)}" style="width:120px">`)}</div>
+        <div class="row">${['baseline:保底', 'target:目标', 'challenge:挑战'].map(s => { const [k, l] = s.split(':'); return fld(l, `<input type="text" data-tt="${k}" value="${esc(e.threeTier[k] || '')}" style="width:110px">`); }).join('')}</div></div>`;
+    if (showMarketAmt) h += `<div class="row">${fld('签约额（万）', `<input type="number" data-k="amount" value="${esc(e.amount)}" style="width:120px">`)}${fld('币种', `<select data-k="currency">${optList(CURRENCIES, e.currency)}</select>`)}</div>`;
+    if (showStage) h += fld('项目阶段', `<select data-k="projectStage">${optList(STAGES, e.projectStage)}</select>`);
+    if (showFunc) {
+      h += fld('工作性质', `<select data-k="workNature">${optList(['一次性', '周期性'], e.workNature)}</select>`, 1);
+      if (e.workNature === '周期性') h += fld('频率与截止规则', `<input type="text" data-k="frequencyRule" value="${esc(e.frequencyRule)}" placeholder="例如：每月5日前、每季度末、每年3月">`, 1);
+      h += fld('服务对象或协同部门', `<input type="text" data-k="serviceTarget" value="${esc(e.serviceTarget)}">`);
+    }
+    h += fld('负责人', peopleHtml('responsible', e.responsible), 1);
+    h += fld('监督或支持人', peopleHtml('supporters', e.supporters));
+    h += fld('完成时限', `<input type="date" data-k="deadline" value="${esc(e.deadline)}">${e.milestones.some(m => m.date) ? ' <span class="hint">不填时取最后一个里程碑日期</span>' : ''}`);
+    h += fld(`里程碑${entry === 'market' && biz ? ' *' : ''}`, `<div>${e.milestones.map((m, i) => `<div class="row" style="margin-bottom:6px">
+        <input type="text" data-ms="${i}:node" value="${esc(m.node)}" placeholder="节点内容" style="flex:2;min-width:140px">
+        <input type="date" data-ms="${i}:date" value="${esc(m.date)}">
+        <input type="text" list="dirList" data-ms="${i}:person" value="${esc(m.person)}" placeholder="责任人" style="width:100px">
+        <button class="link del" data-msdel="${i}">删除</button></div>`).join('')}
+      <button class="link" id="msAdd">＋ 添加里程碑</button></div>`);
+  }
+  h += `<div class="actions">${dgEditIdx >= 0 ? '<button class="btn" id="dgCancel">取消修改</button>' : '<button class="btn" id="dgReset">清空</button>'}
+      <button class="btn pri" id="dgAddList">${dgEditIdx >= 0 ? '保存修改' : '加入待提交清单'}</button></div>
+    <div class="hint" style="margin-top:6px">待提交清单里现在有 ${dgList.length} 条。填完一批后到「📦 待提交清单」统一提交。</div></div>`;
+  return h;
+}
+function bindDgForm(entry) {
+  const V = $('viewDept'), e = dgForm;
+  V.querySelectorAll('input[name=dgcat]').forEach(r => r.onchange = () => { e.category = r.value; if (r.value === '管理目标') { e.belongTo = '部门管理'; e.belongOther = false; } else if (e.belongTo === '部门管理') e.belongTo = ''; e.dimension = ''; renderDept(); });
+  V.querySelectorAll('[data-k]').forEach(inp => {
+    const k = inp.dataset.k;
+    const relayout = ['belongSel', 'dimension', 'workNature'].includes(k) && inp.tagName === 'SELECT';
+    inp[relayout ? 'onchange' : 'oninput'] = () => {
+      if (k === 'belongSel') { if (inp.value === '其他（手填）') { e.belongOther = true; e.belongTo = ''; } else { e.belongOther = false; e.belongTo = inp.value; } }
+      else if (k === 'workNature') { e.workNature = inp.value; if (inp.value === '周期性') { e.deadlineType = '按频率'; if (!e.deadline) e.deadline = `${year}-12-31`; } else e.deadlineType = inp.value ? '具体日期' : ''; }
+      else e[k] = inp.value;
+      if (k === 'amount' && entry === 'market' && e.category === '业务目标' && e.amount) e.bizIndicatorType = '签约';
+      if (relayout) renderDept();
+    };
+  });
+  V.querySelectorAll('[data-tt]').forEach(inp => inp.oninput = () => { e.threeTier[inp.dataset.tt] = inp.value; });
+  V.querySelectorAll('[data-ms]').forEach(inp => inp.oninput = () => { const [i, k] = inp.dataset.ms.split(':'); e.milestones[+i][k] = inp.value; });
+  V.querySelectorAll('[data-msdel]').forEach(b => b.onclick = () => { e.milestones.splice(+b.dataset.msdel, 1); renderDept(); });
+  const ms = $('msAdd'); if (ms) ms.onclick = () => { e.milestones.push({ node: '', date: '', person: '' }); renderDept(); };
+  V.querySelectorAll('[data-padd]').forEach(inp => inp.onchange = () => {
+    const key = inp.dataset.padd, name = inp.value.trim(); if (!name) return;
+    const cands = directory.filter(p => p.name === name);
+    if (!cands.length) { toast(`人员目录里没有「${name}」`, 'err'); inp.value = ''; return; }
+    const p = cands.find(c => c.dept === dgDept) || cands[0];
+    if (!e[key].some(u => u.id === p.id)) e[key].push({ id: p.id, name: p.name });
+    renderDept();
+  });
+  V.querySelectorAll('[data-prm]').forEach(a => a.onclick = () => { const [key, i] = a.dataset.prm.split(':'); e[key].splice(+i, 1); renderDept(); });
+  const rs = $('dgReset'); if (rs) rs.onclick = () => { dgForm = newDraft(); renderDept(); };
+  const cc = $('dgCancel'); if (cc) cc.onclick = () => { dgForm = newDraft(); dgEditIdx = -1; renderDept(); };
+  $('dgAddList').onclick = () => {
+    if (!e.deadline) { const ds = e.milestones.map(m => m.date).filter(Boolean).sort(); if (ds.length) e.deadline = ds[ds.length - 1]; }
+    const miss = dgValidate(e, entry);
+    if (miss.length) { toast('还缺：' + miss.join('、'), 'err'); return; }
+    if (dgEditIdx >= 0) { dgList[dgEditIdx] = e; dgEditIdx = -1; toast('已保存修改', 'ok'); dgSub = 'list'; }
+    else { dgList.push(e); toast(`已加入清单（共 ${dgList.length} 条）`, 'ok'); }
+    store.set(dgKey(), dgList);
+    dgForm = newDraft({ category: e.category, belongTo: e.belongTo, belongOther: e.belongOther });
+    renderDept();
+  };
+}
+function dgListHtml(entry) {
+  if (!dgList.length) return '<div class="card"><div class="empty">清单是空的。在「✏️ 逐条填写」或「📋 粘贴导入」里添加目标。</div></div>';
+  const bad = dgList.map(e => dgValidate(e, entry));
+  const nBad = bad.filter(b => b.length).length;
+  return `<div class="card">${nBad ? `<div class="cmt">还有 ${nBad} 条缺少必填内容，请点「修改」补全后再提交。</div>` : ''}
+    ${dgList.map((e, i) => `<div class="goal ${bad[i].length ? 's-red' : 'g-blue'}"><div><span class="tag tg-grey">${esc(e.category || '未分类')}</span>${e.belongTo ? `<span class="tag tg-blue">${esc(e.belongTo)}</span>` : ''}${e.dimension ? `<span class="tag tg-purple">${esc(e.dimension)}</span>` : ''}</div>
+      <div class="t" style="margin-top:4px">${esc(e.goalName || '（未填目标名称）')}</div>
+      <div class="m">${e.measure ? '衡量标准：' + esc(e.measure) + '<br>' : ''}负责人：${esc(e.responsible.map(u => u.name).join('、') || '—')} · 完成时限：${esc(e.deadline || '—')}${e.milestones.length ? `<br>里程碑 ${e.milestones.length} 个` : ''}</div>
+      ${bad[i].length ? `<div class="cmt">缺少：${esc(bad[i].join('、'))}</div>` : ''}
+      <div class="actions"><button class="link del" data-dgdel="${i}">删除</button><button class="link" data-dgedit="${i}">修改</button></div></div>`).join('')}
+    <div class="actions"><button class="btn" id="dgClear">清空清单</button><button class="btn pri" id="dgSubmit" ${nBad ? 'disabled' : ''}>提交 ${dgList.length} 条到 ${esc(dgDept)}</button></div></div>`;
+}
+function bindDgList(entry) {
+  const V = $('viewDept');
+  V.querySelectorAll('[data-dgdel]').forEach(b => b.onclick = () => { dgList.splice(+b.dataset.dgdel, 1); store.set(dgKey(), dgList); renderDept(); });
+  V.querySelectorAll('[data-dgedit]').forEach(b => b.onclick = () => { dgEditIdx = +b.dataset.dgedit; dgForm = JSON.parse(JSON.stringify(dgList[dgEditIdx])); dgSub = 'form'; renderDept(); });
+  const cl = $('dgClear'); if (cl) cl.onclick = () => armThen(cl, '确认清空？再点一次', () => { dgList = []; store.set(dgKey(), dgList); renderDept(); });
+  const sb = $('dgSubmit'); if (sb) sb.onclick = () => armThen(sb, `确认提交 ${dgList.length} 条？再点一次`, async () => {
+    sb.disabled = true; sb.textContent = '提交中…';
+    try {
+      const recs = dgList.map(e => ({ fields: dgFields(e) }));
+      for (let i = 0; i < recs.length; i += 100) await tbl.DG.addRecords(recs.slice(i, i + 100));
+      const n = recs.length; dgList = []; store.set(dgKey(), dgList); dgSub = 'done';
+      toast(`已提交 ${n} 条部门目标`, 'ok'); await reload();
+    } catch (err) { sb.disabled = false; toast('提交失败：' + permHint(err), 'err', 0); }
+  });
+}
+function dgDoneHtml(list) {
+  if (!list.length) return `<div class="card"><div class="empty">${year} 年 ${esc(dgDept)} 还没有已提交的目标（只显示你能看到的）。</div></div>`;
+  return `<div class="card"><div class="hint" style="margin-bottom:8px">只显示你填报的，以及你是负责人或监督支持人的目标。已提交的目标如需修改，请联系人力。</div>
+    ${list.map(g => `<div class="goal g-blue"><div><span class="tag tg-grey">${esc(g.category || '')}</span>${g.belong ? `<span class="tag tg-blue">${esc(g.belong)}</span>` : ''}${g.dim ? `<span class="tag tg-purple">${esc(g.dim)}</span>` : ''}<span class="tag tg-green">${esc(g.status || '')}</span></div>
+      <div class="t" style="margin-top:4px">${esc(g.title)}</div>
+      <div class="m">${g.measure ? '衡量标准：' + esc(g.measure) + '<br>' : ''}负责人：${esc(g.owners.map(u => u.name).join('、') || '—')} · 完成时限：${esc(fmtDate(g.deadline) || '—')}</div>
+      ${g.msRaw ? `<div class="ms">${esc(g.msRaw).replace(/\n/g, '<br>')}</div>` : ''}</div>`).join('')}</div>`;
+}
+
+/* ---- 粘贴导入 ---- */
+const PASTE_MAP = { 目标名称: 'goalName', 年度目标: 'goalName', 目标: 'goalName', 工作内容: 'goalName', 衡量标准: 'measure', 目标值: 'measure', 考核标准: 'measure', 衡量标准或目标值: 'measure',
+  子项目: 'belongTo', 项目: 'belongTo', 业务板块: 'belongTo', 板块: 'belongTo', 合同主体: 'belongTo', 归属: 'belongTo', 维度: 'dimension', 类别: 'dimension', 事项类型: 'dimension', 管理维度: 'dimension',
+  里程碑: 'msNode', 节点: 'msNode', 工作计划: 'msNode', 关键节点: 'msNode', 时间: 'msDate', 完成时间: 'msDate', 计划时间: 'msDate', 时限: 'msDate', 完成时限: 'deadline',
+  负责人: 'msPerson', 责任人: 'responsible', 监督或支持人: 'supporters', 分类: 'category' };
+const PASTE_LABEL = { ignore: '忽略此列', goalName: '目标名称', measure: '衡量标准或目标值', belongTo: '归属', dimension: '维度或事项类型', msNode: '里程碑-节点', msDate: '里程碑-日期', msPerson: '里程碑-责任人', deadline: '完成时限', responsible: '负责人', supporters: '监督或支持人', category: '分类' };
+let pasteRows = null, pasteCols = [];
+function parseLooseDate(s) {
+  s = String(s || '').trim(); if (!s) return '';
+  if (/^(Q1|一季度|第一季度)$/.test(s)) return `${year}-03-31`; if (/^(Q2|二季度|第二季度|上半年)$/.test(s)) return `${year}-06-30`;
+  if (/^(Q3|三季度|第三季度)$/.test(s)) return `${year}-09-30`; if (/^(Q4|四季度|第四季度|下半年|全年|年底)$/.test(s)) return `${year}-12-31`;
+  let m = /(\d{4})\D(\d{1,2})\D(\d{1,2})/.exec(s); if (m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+  m = /(\d{1,2})\s*月\s*(\d{1,2})\s*日?/.exec(s); if (m) return `${year}-${pad(m[1])}-${pad(m[2])}`;
+  m = /(\d{1,2})\s*月(底|末)?/.exec(s); if (m) return isoDate(new Date(+year, +m[1], 0).getTime());
+  return '';
+}
+function dgPasteHtml() {
+  let h = `<div class="card"><div class="sec-title"><span class="bar"></span>📋 从 Excel / Word 粘贴</div>
+    <div class="hint">复制整张目标表（第一行是表头）粘贴到下面，系统会按表头自动对应列；对应不上的可以手动选。同一个目标下有多行里程碑时，目标名称那一列留空的行会自动归到上一个目标。</div>
+    <textarea id="pasteBox" style="min-height:120px;margin-top:8px" placeholder="在此粘贴…"></textarea>
+    <div class="actions"><button class="btn" id="pasteParse">识别</button></div>`;
+  if (pasteRows) {
+    h += `<div class="grp">列对应（${pasteRows.length} 行数据）</div><div class="row">${pasteCols.map((c, i) => `<div class="f" style="margin:0"><small>${esc(c.head || '第' + (i + 1) + '列')}</small><select data-pc="${i}">${Object.entries(PASTE_LABEL).map(([k, l]) => `<option value="${k}" ${k === c.map ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`).join('')}</div>
+      <div class="row" style="margin-top:8px"><label>这批目标的分类</label><select id="pasteCat"><option>业务目标</option><option>管理目标</option></select></div>
+      <div class="actions"><button class="btn pri" id="pasteGo">导入到待提交清单</button></div>`;
+  }
+  return h + '</div>';
+}
+function bindDgPaste(entry) {
+  $('pasteParse').onclick = () => {
+    const raw = $('pasteBox').value.replace(/\r/g, '').split('\n').filter(l => l.trim());
+    if (raw.length < 2) { toast('至少要有表头和一行数据', 'err'); return; }
+    const split = l => l.includes('\t') ? l.split('\t') : l.split(/\s{2,}/);
+    const head = split(raw[0]).map(s => s.trim());
+    pasteCols = head.map(hd => ({ head: hd, map: PASTE_MAP[hd] || Object.entries(PASTE_MAP).find(([k]) => hd.includes(k))?.[1] || 'ignore' }));
+    pasteRows = raw.slice(1).map(split);
+    renderDept();
+  };
+  $('viewDept').querySelectorAll('[data-pc]').forEach(s => s.onchange = () => { pasteCols[+s.dataset.pc].map = s.value; });
+  const go = $('pasteGo'); if (go) go.onclick = () => {
+    const cat = $('pasteCat').value, items = [], unknown = new Set();
+    const findPeople = v => String(v || '').split(/[、,，\/;；\s]+/).map(s => s.trim()).filter(Boolean).map(n => {
+      const c = directory.filter(p => p.name === n); if (!c.length) { unknown.add(n); return null; }
+      const p = c.find(x => x.dept === dgDept) || c[0]; return { id: p.id, name: p.name };
+    }).filter(Boolean);
+    let cur = null;
+    for (const r of pasteRows) {
+      const v = {}; pasteCols.forEach((c, i) => { if (c.map !== 'ignore') v[c.map] = String(r[i] || '').trim(); });
+      if (v.goalName) {
+        cur = newDraft({ category: v.category === '管理目标' || v.category === '业务目标' ? v.category : cat });
+        cur.goalName = v.goalName; cur.measure = v.measure || ''; cur.belongTo = cur.category === '管理目标' ? '部门管理' : (v.belongTo || '');
+        cur.dimension = v.dimension || ''; cur.deadline = parseLooseDate(v.deadline);
+        cur.responsible = findPeople(v.responsible || v.msPerson); cur.supporters = findPeople(v.supporters);
+        if (entry === 'functional' && cur.category === '业务目标') { cur.workNature = '一次性'; cur.deadlineType = '具体日期'; }
+        items.push(cur);
+      }
+      if (cur && v.goalName && !v.msNode && v.msDate) { if (!cur.deadline) cur.deadline = parseLooseDate(v.msDate); }
+      else if (cur && (v.msNode || v.msDate)) {
+        cur.milestones.push({ node: v.msNode || '', date: parseLooseDate(v.msDate), person: v.msPerson || '' });
+        if (!cur.responsible.length && v.msPerson) cur.responsible = findPeople(v.msPerson);
+      }
+    }
+    for (const it of items) if (!it.deadline) { const ds = it.milestones.map(m => m.date).filter(Boolean).sort(); if (ds.length) it.deadline = ds[ds.length - 1]; }
+    dgList = dgList.concat(items); store.set(dgKey(), dgList); pasteRows = null; dgSub = 'list';
+    toast(`已导入 ${items.length} 条到清单${unknown.size ? `；人员目录里找不到：${[...unknown].join('、')}，请在清单里手动补选` : ''}。请逐条检查后提交。`, unknown.size ? 'info' : 'ok', 8000);
+    renderDept();
+  };
+}
+
+/* ---- 人力：同步人员目录 ---- */
+async function syncDirectory(btn) {
+  btn.disabled = true; btn.textContent = '同步中…';
+  try {
+    const src = await bitable.base.getTableById('tblwtxnK6sgWXRCt');
+    const people = new Map(); let pageToken;
+    do {
+      const res = await src.getRecords({ pageSize: 5000, pageToken });
+      for (const r of res.records || []) {
+        const st = text(r.fields['fld3pgOHIs']); if (st && st !== '在职' && st !== '待入职') continue;
+        for (const u of users(r.fields['fldYUaj3VX'])) people.set(u.id, { id: u.id, name: u.name || '', dept: text(r.fields['fldpGu1L2n']).trim() });
+      }
+      pageToken = res.hasMore ? res.pageToken : undefined;
+    } while (pageToken);
+    const dir = await loadDirectory(true), t = await bitable.base.getTableById(DIR.table);
+    const have = new Map(dir.map(d => [d.id, d]));
+    const add = [...people.values()].filter(p => !have.has(p.id)).map(p => ({ fields: { [DIR.name]: seg(p.name), [DIR.user]: [{ id: p.id }], [DIR.dept]: seg(p.dept) } }));
+    const upd = [...people.values()].filter(p => have.has(p.id) && (have.get(p.id).dept !== p.dept || have.get(p.id).name !== p.name))
+      .map(p => ({ recordId: have.get(p.id).rid, fields: { [DIR.name]: seg(p.name), [DIR.dept]: seg(p.dept) } }));
+    const del = dir.filter(d => !people.has(d.id)).map(d => d.rid);
+    for (let i = 0; i < add.length; i += 100) await t.addRecords(add.slice(i, i + 100));
+    if (upd.length) { if (t.setRecords) await t.setRecords(upd); else for (const u of upd) await t.setRecord(u.recordId, { fields: u.fields }); }
+    if (del.length) { if (t.deleteRecords) await t.deleteRecords(del); else for (const id of del) await t.deleteRecord(id); }
+    await loadDirectory(true);
+    toast(`人员目录已同步：新增 ${add.length}，更新 ${upd.length}，移除 ${del.length}（共 ${people.size} 人）`, 'ok', 6000);
+  } catch (e) { toast('同步失败：' + permHint(e), 'err', 0); }
+  btn.disabled = false; btn.textContent = '🔄 同步人员目录';
+}
+
 /* ===== 人力管理 ===== */
 function renderHr() {
   if (!hrQ) hrQ = quarter;
@@ -833,8 +1238,12 @@ function renderHr() {
       ${hrOpen === r.id ? `<div class="draft" style="margin-top:8px"><div class="f"><small>解锁原因（员工会看到）*</small><input type="text" id="ul-${r.id}" placeholder="例如：员工申请调整目标"></div>
         <div class="actions"><button class="btn" data-hr-cancel>取消</button><button class="btn warn" data-unlock-go="${r.id}">解锁并退回给员工</button></div></div>`
       : (r.result === '已核定' ? `<div class="hint" style="margin-top:6px">已核定（得分 ${r.score !== null ? r.score.toFixed(2) : '—'}），不能再解锁</div>` : `<div class="actions"><button class="link" data-unlock="${r.id}">解锁</button></div>`)}</div>`).join('')).join('') : '<div class="empty">暂无</div>'}</div>`;
+  h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#2ea121"></span>👥 人员目录</div>
+    <div class="hint">部门负责人填部门目标时，「负责人」「监督或支持人」从人员目录里选。有新员工入职、离职或调岗后，点一下同步（只同步姓名、人员、部门三项）。</div>
+    <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="btnSyncDir">🔄 同步人员目录</button></div></div>`;
   $('viewHr').innerHTML = h;
   const V = $('viewHr');
+  $('btnSyncDir').onclick = () => syncDirectory($('btnSyncDir'));
   V.querySelectorAll('[data-hq]').forEach(b => b.onclick = () => { hrQ = b.dataset.hq; renderHr(); });
   $('hrDept').onchange = () => { hrDept = $('hrDept').value; renderHr(); };
   $('btnLockAll').onclick = () => armThen($('btnLockAll'), `确认锁定 ${toLock.length} 条？再点一次`, () => doUpdate(toLock.map(r => r.id), { [F.QG.status]: sel(F.QG.status, '已锁定') }, `已锁定 ${toLock.length} 条`, $('btnLockAll')));
