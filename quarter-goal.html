@@ -160,6 +160,7 @@
   <div id="viewMonth" style="display:none"></div>
   <div id="viewMRate" style="display:none"></div>
   <div id="viewDept" style="display:none"></div>
+  <div id="viewDgRev" style="display:none"></div>
   <div id="viewHr" style="display:none"></div>
 </div>
 <div id="loading" class="empty">正在读取……</div>
@@ -338,7 +339,7 @@ async function init() {
 function showFatal(t) { $('loading').style.display = 'none'; $('main').style.display = 'none'; $('info').innerHTML = `<div style="grid-column:1/-1;color:#d83931">${esc(t)}</div>`; }
 
 /* 人力管理员 = 能读到「中方在职员工信息汇总表」（只开给人力）且能读到总表多人 */
-let hrFlag = null, rosterMe;
+let hrFlag = null, rosterMe, hrReal = false;   // hrReal：真正的人力（读得到在职表）
 async function canReadHR() {
   try { const t = await bitable.base.getTableById('tblwtxnK6sgWXRCt'); const r = await t.getRecords({ pageSize: 1 }); return (r.records || []).length > 0; }
   catch { return false; }
@@ -351,7 +352,7 @@ async function rosterIdentity() {
   try {
     const t = await bitable.base.getTableById('tbl8LgVYdT3mjx6v'), res = await t.getRecords({ pageSize: 500 });
     rosterAll = (res.records || []).map(r => ({ id: r.recordId, name: text(r.fields['fldhMPhMBp']).trim(), user: users(r.fields['fldyWdryWf'])[0] || null,
-      depts: text(r.fields['fldrYI2bkf']).trim(), mRater: users(r.fields['fldDUFtNeS'])[0] || null }));
+      depts: text(r.fields['fldrYI2bkf']).trim(), mRater: users(r.fields['fldDUFtNeS'])[0] || null, reviewDG: r.fields['fldIoQ87eg'] === true }));
     const us = rosterAll.map(r => r.user).filter(Boolean);
     if (us.length === 1) rosterMe = us[0];
   } catch { /* 读不到 */ }
@@ -372,7 +373,7 @@ function adminNote() {
 async function pickPerson(ids) {
   await rosterIdentity();
   khRows = window.__khAll.filter(r => r.year === year).sort((a, b) => (a.dept + a.name).localeCompare(b.dept + b.name, 'zh'));
-  if (hrFlag === null) hrFlag = khRows.length > 1 ? await canReadHR() : false;
+  if (hrFlag === null) { hrFlag = khRows.length > 1 ? await canReadHR() : false; hrReal = hrFlag; }
   const noRow = emp => { isAdmin = false; $('pickWrap').style.display = 'none'; $('adminNote').style.display = 'none';
     person = { id: null, name: emp?.name || '', emp: emp || null, dept: '', post: '', rater: null, noRow: true }; afterPerson(); };
   me = khRows.find(r => r.emp && ids.has(r.emp.id)) || (khRows.length === 1 ? khRows[0] : null);
@@ -383,7 +384,8 @@ async function pickPerson(ids) {
     const mine = rid && khRows.find(r => r.emp && r.emp.id === rid.id);
     if (mine) { isAdmin = false; $('pickWrap').style.display = 'none'; $('adminNote').style.display = 'none'; person = mine; afterPerson(); return; }
     if (rid) { noRow(rid); return; }
-    showFatal('无法确认你的身份（你的权限能看到多人的考核记录，但不是人力）。请联系人力检查你的表格权限。'); return;
+    if ((rosterAll || []).filter(r => r.user).length > 1) hrFlag = true;   // 权限很大（能读整张评价人名单）的公司领导：和人力一样先选一次「我本人」
+    else { showFatal('无法确认你的身份（你的权限能看到多人的考核记录，但不是人力）。请联系人力检查你的表格权限。'); return; }
   }
   isAdmin = khRows.length > 1;
   if (isAdmin) {
@@ -455,6 +457,7 @@ async function reload() {
       deadline: num(r.f[F.DG.deadline]), status: text(r.f[F.DG.status]), msRaw: text(r.f[F.DG.milestones]),
       nature: text(r.f[F.DG.nature]), freq: text(r.f[F.DG.freq]),
       category: text(r.f['fldjJfEoNz']).trim(), belong: text(r.f['fldottVFL8']).trim(), dim: text(r.f['fldF8o4yad']).trim(),
+      review: text(r.f['fldHU3tSH2']).trim(), reviewNote: text(r.f['fld7GW2OEz']).trim(), reporter: users(r.f['fldLmGlvZn'])[0] || null,
     }));
     qgAll = qg.map(r => ({
       id: r.id, content: text(r.f[F.QG.content]).trim(), year: text(r.f[F.QG.year]), q: text(r.f[F.QG.q]),
@@ -471,7 +474,7 @@ async function reload() {
     if (person.noRow) {
       const b = $('info').querySelector('b'), ro = myRoster(), deptsTxt = isAdmin ? '各部门（人力可代填）' : myDepts.join('、');
       const leader = ro && !ro.mRater && !ro.depts;
-      if (b) b.textContent = leader ? '你是公司领导，这里给管理层的月度述职打分。'
+      if (b) b.textContent = leader ? `你是公司领导，这里给管理层的月度述职打分${ro.reviewDG ? '，并审核各部门的部门年度目标' : ''}。`
         : ro?.mRater ? `你按月度述职考核（月度评价人：${ro.mRater.name || ''}）。${myDepts.length ? `这里还可以处理下属的评价，并填报 ${deptsTxt} 的部门年度目标。` : '这里填写每月目标和述职。'}`
         : myDepts.length ? `你不在季度目标考核名单里。这里处理下属的评价和复核，并填报 ${deptsTxt} 的部门年度目标。` : b.textContent;
     }
@@ -515,20 +518,25 @@ function render() {
   const rl = revList(), vl = reviewList(), todo = pendAtt() + pendConfirm(rl).length + pendRate(rl).length + pendRvGoal(vl).length + pendRvRes(vl).length;
   const modes = person.noRow ? [] : [['my', '🙋 我的目标', 0]];
   const ro = myRoster(), evalLike = !!(ro?.depts) || (person.noRow && !ro);   // 部门负责人；或身份不明的管理层（沿用原来的显示）
-  const adminSelf = isAdmin && (!window.__selfRow || person?.emp?.id === window.__selfRow?.emp?.id);   // 人力查看别人时，按那个人的身份显示页签
-  if (rl.length || vl.length || adminSelf || mySubs().length || (person.noRow && evalLike)) modes.push(['rev', '📝 待我处理', todo]);
+  if (rl.length || vl.length || mySubs().length || (person.noRow && evalLike)) modes.push(['rev', '📝 待我处理', todo]);
   if (!person.noRow) modes.splice(1, 0, ['week', '📅 周目标', 0]);
-  if (adminSelf || wsAll.some(w => w.year === year && w.rater && w.rater.id === person?.emp?.id) || mySubs().length || (person.noRow && evalLike && (rosterMe || isAdmin))) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
+  if (wsAll.some(w => w.year === year && w.rater && w.rater.id === person?.emp?.id) || mySubs().length || (person.noRow && evalLike && (rosterMe || isAdmin))) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
   if (myRoster()?.mRater) modes.push(['month', '📆 月度述职', 0]);
   const isMRater = mRateList().length || (rosterAll || []).some(r => r.mRater && r.mRater.id === person?.emp?.id) || (ro && !ro.mRater && !ro.depts);   // 公司领导：名单里只有自己一行、没有月度评价人也不负责部门
   if (isMRater) modes.push(['mrate', '📆 月度评分', mPend()]);
-  if (myDepts.length) modes.push(['dept', '🏢 部门年度目标', 0]);
+  if (isDgReviewer()) modes.push(['dgrev', '✅ 部门目标审核', dgrPend()]);
+  if (myDepts.length) modes.push(['dept', '🏢 部门年度目标', dgBack().length]);
   if (isAdmin) modes.push(['hr', '🔒 人力管理', 0]);
-  if (!firstRendered) { firstRendered = true; if (myDepts.length && !todo && (person.noRow || isAdmin === false)) mode = 'dept'; }   // 部门负责人没有待办时，先打开部门年度目标
+  if (!firstRendered) {
+    firstRendered = true;
+    if (isDgReviewer() && dgrPend()) mode = 'dgrev';                                       // 审核人有待审核的部门目标，先打开审核
+    else if (myDepts.length && dgBack().length && !isAdmin) { mode = 'dept'; dgSub = 'done'; }   // 部门目标被退回，先打开去修改
+    else if (myDepts.length && !todo && (person.noRow || isAdmin === false)) mode = 'dept';  // 部门负责人没有待办时，先打开部门年度目标
+  }   // 部门负责人没有待办时，先打开部门年度目标
   if (!modes.some(m => m[0] === mode)) mode = modes[0]?.[0] || 'my';
   if (!modes.length) {   // 例如只做月度评价、但这个月的记录还没生成的公司领导
     $('modeBar').style.display = 'none';
-    ['viewMy', 'viewRev', 'viewHr', 'viewDept', 'viewWeek', 'viewWRate', 'viewMonth'].forEach(v => $(v).style.display = 'none');
+    ['viewMy', 'viewRev', 'viewHr', 'viewDept', 'viewDgRev', 'viewWeek', 'viewWRate', 'viewMonth'].forEach(v => $(v).style.display = 'none');
     $('viewMRate').style.display = ''; renderMRate(); return;
   }
   $('modeBar').style.display = modes.length > 1 || person.noRow ? '' : 'none';
@@ -538,6 +546,7 @@ function render() {
   $('viewRev').style.display = mode === 'rev' ? '' : 'none';
   $('viewHr').style.display = mode === 'hr' ? '' : 'none';
   $('viewDept').style.display = mode === 'dept' ? '' : 'none';
+  $('viewDgRev').style.display = mode === 'dgrev' ? '' : 'none';
   $('viewWeek').style.display = mode === 'week' ? '' : 'none';
   $('viewWRate').style.display = mode === 'wrate' ? '' : 'none';
   $('viewMonth').style.display = mode === 'month' ? '' : 'none';
@@ -546,6 +555,7 @@ function render() {
   if (mode === 'rev') renderRev();
   if (mode === 'hr') renderHr();
   if (mode === 'dept') renderDept();
+  if (mode === 'dgrev') renderDgRev();
   if (mode === 'week') renderWeek();
   if (mode === 'wrate') renderWRate();
   if (mode === 'month') renderMonth();
@@ -1717,7 +1727,7 @@ const CURRENCIES = ['USD', 'ZMW'];
 const DGF = { title: 'fldPq0sv5H', year: 'fld1NOltrL', dept: 'fldkXz3gxE', measure: 'fldo14U1DY', owner: 'fldzfkQrtY', deadline: 'fldlj2PAHf',
   status: 'fldr54PXob', milestones: 'fldhO1sO2r', support: 'fldXZtLZGu', nature: 'fldOWTSutP', freq: 'fld8HvwbfA', entry: 'fldeIep0kX', category: 'fldjJfEoNz',
   belong: 'fldottVFL8', dim: 'fldF8o4yad', biz: 'fldC7TwXTa', amount: 'fld6Xvkz0N', currency: 'fldU2uOzAz', three: 'fldrUxf45U', stage: 'fld4VdWuPy',
-  service: 'fldCWtatXD', dlType: 'fldMaYRpcg', reporter: 'fldLmGlvZn' };
+  service: 'fldCWtatXD', dlType: 'fldMaYRpcg', reporter: 'fldLmGlvZn', review: 'fldHU3tSH2', reviewNote: 'fld7GW2OEz' };
 const DIR = { table: 'tblOtbpYM3ACXLeO', name: 'fldSe2olnd', user: 'fldb8FY9a0', dept: 'fldFljCNDn' };
 const ROSTER = { table: 'tbl8LgVYdT3mjx6v', user: 'fldyWdryWf', depts: 'fldrYI2bkf' };
 
@@ -1728,8 +1738,9 @@ const newDraft = (keep = {}) => ({ uid: Math.random().toString(36).slice(2), cat
   responsible: [], supporters: [], deadline: '', milestones: [] });
 
 async function loadMyDepts() {
-  if (isAdmin) { myDepts = DEPT_ALL.slice(); return; }
   myDepts = [];
+  const viewingOther = isAdmin && window.__selfRow && person?.emp?.id !== window.__selfRow.emp?.id;
+  if (isAdmin && hrReal && !viewingOther) { myDepts = DEPT_ALL.slice(); return; }   // 人力本人：可代填所有部门；查看别人时只显示那个人负责的部门
   if (!person?.emp) return;
   try {
     const t = await bitable.base.getTableById(ROSTER.table);
@@ -1764,6 +1775,7 @@ const DG_OPT_FALLBACK = {
   fldkXz3gxE: { 运营部: 'optBPZa3Tp', 机场道路桥梁项目部: 'opthlM13tL', 卢恩项目部: 'opt8MyxazC', 萨卡项目部: 'opt05Wna2Y', 房建项目部: 'optsyx0O3A', 市场部合同组: 'optVbXQsqq',
     市场部销售组: 'opt5eUjsrz', 综合管理部: 'opt8W7RT1G', 财务管理部: 'optbnBQa3i', 人力资源部: 'optxrD8SQb', 电力: 'optH9Odtw0' },
   fldr54PXob: { 未开始: 'optOyTn1XS', 进行中: 'optCShy6mF', 已完成: 'optiYZHjNl', 已取消: 'optrN6FdNa' },
+  fldHU3tSH2: { 待审核: 'optu3YFk5H', 已通过: 'optPy5cOGA', 退回修改: 'optqdMSW28' },
 };
 const dgSel = (fid, name) => { const id = dgOptMap?.[fid]?.[name] || DG_OPT_FALLBACK[fid]?.[name]; return id ? { id, text: String(name) } : null; };
 
@@ -1785,7 +1797,7 @@ function dgValidate(e, entry) {
 function dgFields(e) {
   const entry = ENTRY_OF(dgDept);
   const f = { [DGF.year]: dgSel(DGF.year, year), [DGF.dept]: dgSel(DGF.dept, dgDept), [DGF.entry]: seg(ENTRY_LABEL[entry]), [DGF.category]: seg(e.category),
-    [DGF.title]: seg(e.goalName.trim()), [DGF.measure]: seg(e.measure.trim()), [DGF.status]: dgSel(DGF.status, '未开始') };
+    [DGF.title]: seg(e.goalName.trim()), [DGF.measure]: seg(e.measure.trim()), [DGF.status]: dgSel(DGF.status, '未开始'), [DGF.review]: dgSel(DGF.review, '待审核') };
   if (person?.emp && !isAdmin) f[DGF.reporter] = [{ id: person.emp.id }];   // 人力代填时不写填报人（系统会记录创建人）
   if (e.responsible.length) f[DGF.owner] = e.responsible.map(u => ({ id: u.id }));
   if (e.supporters.length) f[DGF.support] = e.supporters.map(u => ({ id: u.id }));
@@ -1834,7 +1846,7 @@ async function renderDept() {
   if (!dgForm) dgForm = newDraft();
   await Promise.all([loadDirectory(), loadDgOptions()]);
   const entry = ENTRY_OF(dgDept), submitted = dgAll.filter(g => g.year === year && g.dept === dgDept);
-  const subs = [['form', '✏️ 逐条填写'], ['paste', '📋 粘贴导入'], ['list', `📦 待提交清单${dgList.length ? ` (${dgList.length})` : ''}`], ['done', `✅ 本部门已提交 (${submitted.length})`]];
+  const subs = [['form', '✏️ 逐条填写'], ['paste', '📋 粘贴导入'], ['list', `📦 待提交清单${dgList.length ? ` (${dgList.length})` : ''}`], ['done', `✅ 本部门已提交 (${submitted.length})${submitted.some(g => dgRevOf(g) === '退回修改') ? ` · 退回 ${submitted.filter(g => dgRevOf(g) === '退回修改').length}` : ''}`]];
   let h = `<div class="card"><div class="row"><label>部门</label><select id="dgDept">${myDepts.map(d => `<option ${d === dgDept ? 'selected' : ''}>${d}</option>`).join('')}</select>
       <span class="tag tg-blue">${ENTRY_LABEL[entry]}</span><span class="hint">${year} 年度 · 填报人 ${isAdmin ? '人力（系统自动记录创建人）' : esc(person?.emp?.name || person?.name || '')}</span></div>
     ${!directory.length ? '<div class="admin">人员目录是空的，选不了负责人。请联系人力在「人力管理」里点「同步人员目录」。</div>' : ''}</div>
@@ -1844,11 +1856,12 @@ async function renderDept() {
   if (dgSub === 'list') h += dgListHtml(entry);
   if (dgSub === 'done') h += dgDoneHtml(submitted);
   V.innerHTML = h;
-  $('dgDept').onchange = () => { dgDept = $('dgDept').value; dgList = store.get(dgKey()) || []; dgForm = newDraft(); dgEditIdx = -1; renderDept(); };
+  $('dgDept').onchange = () => { dgDept = $('dgDept').value; dgEdit = null; dgList = store.get(dgKey()) || []; dgForm = newDraft(); dgEditIdx = -1; renderDept(); };
   V.querySelectorAll('[data-dgsub]').forEach(b => b.onclick = () => { dgSub = b.dataset.dgsub; renderDept(); });
   if (dgSub === 'form') bindDgForm(entry);
   if (dgSub === 'paste') bindDgPaste(entry);
   if (dgSub === 'list') bindDgList(entry);
+  if (dgSub === 'done') bindDgDone();
 }
 
 function optList(arr, cur, ph = '请选择') { return `<option value="">${ph}</option>` + arr.map(o => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join(''); }
@@ -1973,13 +1986,138 @@ function bindDgList(entry) {
     } catch (err) { sb.disabled = false; toast('提交失败：' + permHint(err), 'err', 0); }
   });
 }
+/* ---- 已提交：审核状态；退回 / 待审核的可以直接修改后重新提交 ---- */
+const dgRevOf = g => g.review || '待审核';
+const REV_TAG = { 待审核: 'tg-orange', 已通过: 'tg-green', 退回修改: 'tg-red' };
+const dgBack = () => dgAll.filter(g => g.year === year && g.status !== '已取消' && myDepts.includes(g.dept) && dgRevOf(g) === '退回修改');
+let dgEdit = null;   // 正在修改的已提交目标
 function dgDoneHtml(list) {
   if (!list.length) return `<div class="card"><div class="empty">${year} 年 ${esc(dgDept)} 还没有已提交的目标（只显示你能看到的）。</div></div>`;
-  return `<div class="card"><div class="hint" style="margin-bottom:8px">只显示你填报的，以及你是负责人或监督支持人的目标。已提交的目标如需修改，请联系人力。</div>
-    ${list.map(g => `<div class="goal g-blue"><div><span class="tag tg-grey">${esc(g.category || '')}</span>${g.belong ? `<span class="tag tg-blue">${esc(g.belong)}</span>` : ''}${g.dim ? `<span class="tag tg-purple">${esc(g.dim)}</span>` : ''}<span class="tag tg-green">${esc(g.status || '')}</span></div>
-      <div class="t" style="margin-top:4px">${esc(g.title)}</div>
-      <div class="m">${g.measure ? '衡量标准：' + esc(g.measure) + '<br>' : ''}负责人：${esc(g.owners.map(u => u.name).join('、') || '—')} · 完成时限：${esc(fmtDate(g.deadline) || '—')}</div>
-      ${g.msRaw ? `<div class="ms">${esc(g.msRaw).replace(/\n/g, '<br>')}</div>` : ''}</div>`).join('')}</div>`;
+  const order = { 退回修改: 0, 待审核: 1, 已通过: 2 };
+  list = list.slice().sort((a, b) => (order[dgRevOf(a)] ?? 1) - (order[dgRevOf(b)] ?? 1));
+  const nBack = list.filter(g => dgRevOf(g) === '退回修改').length;
+  return `<div class="card">${nBack ? `<div class="cmt">有 ${nBack} 条目标被退回，请按审核意见修改后点「保存并重新提交」。</div>` : ''}
+    <div class="hint" style="margin:8px 0">待审核和被退回的目标可以直接修改；审核通过后如需修改，请联系人力。</div>
+    ${list.map(g => {
+      const rv = dgRevOf(g), editing = dgEdit && dgEdit.id === g.id, canEdit = rv !== '已通过';
+      return `<div class="goal ${rv === '退回修改' ? 's-red' : rv === '已通过' ? 's-green' : 'g-blue'}"><div><span class="tag ${REV_TAG[rv] || 'tg-orange'}">${esc(rv)}</span><span class="tag tg-grey">${esc(g.category || '')}</span>${g.belong ? `<span class="tag tg-blue">${esc(g.belong)}</span>` : ''}${g.dim ? `<span class="tag tg-purple">${esc(g.dim)}</span>` : ''}</div>
+      ${g.reviewNote && rv !== '已通过' ? `<div class="cmt"><b>审核意见：</b>${esc(g.reviewNote)}</div>` : ''}
+      ${editing ? dgEditHtml() : `<div class="t" style="margin-top:4px">${esc(g.title)}</div>
+      <div class="m">${g.measure ? '衡量标准：' + esc(g.measure) + '<br>' : ''}负责人：${esc(g.owners.map(u => u.name).join('、') || '—')}${g.supports.length ? ' · 监督或支持：' + esc(g.supports.map(u => u.name).join('、')) : ''} · 完成时限：${esc(fmtDate(g.deadline) || '—')}</div>
+      ${g.msRaw ? `<div class="ms">${esc(g.msRaw).replace(/\n/g, '<br>')}</div>` : ''}
+      ${canEdit ? `<div class="actions"><button class="${rv === '退回修改' ? 'btn pri' : 'link'}" data-dgfix="${g.id}">✏️ 修改</button></div>` : ''}`}</div>`;
+    }).join('')}</div>`;
+}
+function dgEditHtml() {
+  const e = dgEdit, fld = (label, inner, req) => `<div class="f"><small>${label}${req ? ' *' : ''}</small>${inner}</div>`;
+  return `<div class="draft" style="margin-top:8px">
+    ${fld('目标名称', `<input type="text" id="deTitle" value="${esc(e.title)}">`, 1)}
+    ${fld('衡量标准或目标值', `<textarea id="deMeasure">${esc(e.measure)}</textarea>`, 1)}
+    ${fld('负责人', peopleHtml('owners', e.owners), 1)}
+    ${fld('监督或支持人', peopleHtml('supports', e.supports))}
+    ${fld('完成时限', `<input type="date" id="deDeadline" value="${esc(e.deadline)}">`)}
+    ${fld('里程碑（每行一个：节点 — 日期 — 责任人）', `<textarea id="deMs" style="min-height:70px">${esc(e.msRaw)}</textarea>`)}
+    <div class="actions"><button class="btn" id="deCancel">取消</button><button class="btn pri" id="deSave">保存并重新提交</button></div></div>`;
+}
+function bindDgDone() {
+  const V = $('viewDept');
+  V.querySelectorAll('[data-dgfix]').forEach(b => b.onclick = () => {
+    const g = dgAll.find(x => x.id === b.dataset.dgfix); if (!g) return;
+    dgEdit = { id: g.id, title: g.title, measure: g.measure, owners: g.owners.map(u => ({ id: u.id, name: u.name })), supports: g.supports.map(u => ({ id: u.id, name: u.name })), deadline: isoDate(g.deadline), msRaw: g.msRaw };
+    renderDept();
+  });
+  if (!dgEdit || !$('deSave')) return;
+  const e = dgEdit, keep = () => { e.title = $('deTitle').value; e.measure = $('deMeasure').value; e.deadline = $('deDeadline').value; e.msRaw = $('deMs').value; };
+  V.querySelectorAll('[data-padd]').forEach(inp => attachPicker(inp, p => { keep(); const k = inp.dataset.padd; if (!e[k].some(u => u.id === p.id)) e[k].push({ id: p.id, name: p.name }); renderDept(); }));
+  V.querySelectorAll('[data-prm]').forEach(a => a.onclick = () => { keep(); const [k, i] = a.dataset.prm.split(':'); e[k].splice(+i, 1); renderDept(); });
+  $('deCancel').onclick = () => { dgEdit = null; renderDept(); };
+  $('deSave').onclick = async () => {
+    keep();
+    const miss = []; if (!e.title.trim()) miss.push('目标名称'); if (!e.measure.trim()) miss.push('衡量标准'); if (!e.owners.length) miss.push('负责人');
+    if (miss.length) { toast('还缺：' + miss.join('、'), 'err'); return; }
+    const f = { [DGF.title]: seg(e.title.trim()), [DGF.measure]: seg(e.measure.trim()), [DGF.owner]: e.owners.map(u => ({ id: u.id })), [DGF.support]: e.supports.map(u => ({ id: u.id })),
+      [DGF.deadline]: e.deadline ? fromIso(e.deadline) : null, [DGF.milestones]: e.msRaw.trim() ? seg(e.msRaw.trim()) : null, [DGF.review]: dgSel(DGF.review, '待审核') };
+    const btn = $('deSave'); btn.disabled = true; btn.textContent = '保存中…';
+    try { await dgSet([{ recordId: e.id, fields: f }]); dgEdit = null; toast('已保存并重新提交审核', 'ok'); await reload(); }
+    catch (err) { btn.disabled = false; btn.textContent = '保存并重新提交'; toast('保存失败：' + permHint(err), 'err', 0); }
+  };
+}
+async function dgSet(recs) {
+  for (let i = 0; i < recs.length; i += 100) {
+    const part = recs.slice(i, i + 100);
+    if (typeof tbl.DG.setRecords === 'function') await tbl.DG.setRecords(part);
+    else for (const r of part) await tbl.DG.setRecord(r.recordId, { fields: r.fields });
+  }
+}
+
+/* ===== 部门目标审核（评价人名单里勾了「审核部门目标」的人，例如张联利） ===== */
+let dgrFilter = '待审核', dgrDept = '', dgrNotes = {};
+const isDgReviewer = () => !!myRoster()?.reviewDG;
+const dgrAll = () => dgAll.filter(g => g.year === year && g.status !== '已取消');
+const dgrPend = () => dgrAll().filter(g => dgRevOf(g) === '待审核').length;
+function renderDgRev() {
+  const V = $('viewDgRev'), all = dgrAll();
+  const inF = g => dgrFilter === 'ALL' || dgRevOf(g) === dgrFilter;
+  const cnt = s => all.filter(g => s === 'ALL' || dgRevOf(g) === s).length;
+  const depts = [...new Set(all.map(g => g.dept).filter(Boolean))].sort((a, b) => { const i = d => { const k = DEPT_ALL.indexOf(d); return k < 0 ? 99 : k; }; return i(a) - i(b); });
+  const dn = d => all.filter(g => g.dept === d && inF(g)).length, dp = d => all.filter(g => g.dept === d && dgRevOf(g) === '待审核').length;
+  if (!depts.includes(dgrDept) || !dn(dgrDept)) dgrDept = depts.find(dn) || depts[0] || '';
+  const list = all.filter(g => g.dept === dgrDept && inF(g));
+  const pendHere = list.filter(g => dgRevOf(g) === '待审核'), withNote = pendHere.filter(g => (dgrNotes[g.id] || '').trim());
+  const allPend = all.filter(g => dgRevOf(g) === '待审核'), allPendNoNote = allPend.filter(g => !(dgrNotes[g.id] || '').trim());
+  let h = `<div class="card"><div class="sec-title"><span class="bar"></span>✅ ${year} 年部门年度目标审核</div>
+    <div class="hint">逐条看各部门提交的目标：没问题直接「同意」；有问题在下面写修改意见，点「退回修改」，目标会退回给部门负责人，改完重新提交后再回到这里。</div>
+    <div class="chips" style="margin-top:10px">${[['待审核', '待审核'], ['退回修改', '已退回'], ['已通过', '已通过'], ['ALL', '全部']].map(([k, n]) => `<button class="${dgrFilter === k ? 'on' : ''}" data-dgrf="${k}">${n} (${cnt(k)})</button>`).join('')}</div>
+    ${allPend.length ? `<div class="actions" style="justify-content:flex-start;margin-top:0"><button class="btn ok" id="dgrAllOk">一键同意全部待审核（${allPendNoNote.length} 条）</button>${allPendNoNote.length < allPend.length ? `<span class="hint">写了意见的 ${allPend.length - allPendNoNote.length} 条不包括在内</span>` : ''}</div>` : ''}</div>`;
+  if (!all.length) { V.innerHTML = h + `<div class="card"><div class="empty">${year} 年各部门还没有提交部门年度目标。</div></div>`; bindDgRev(); return; }
+  h += `<div class="chips">${depts.map(d => `<button class="${d === dgrDept ? 'on' : ''}" data-dgrd="${esc(d)}">${esc(d)}${dp(d) ? ` <b style="color:#d83931">${dp(d)}</b>` : ''}</button>`).join('')}</div>`;
+  if (!list.length) { V.innerHTML = h + `<div class="card"><div class="empty">${esc(dgrDept)} 没有「${dgrFilter === 'ALL' ? '全部' : dgrFilter}」的目标。</div></div>`; bindDgRev(); return; }
+  h += `<div class="card"><div class="sec-title"><span class="bar"></span>${esc(dgrDept)} <span class="cnt">${list.length}</span></div>
+    ${list.map(g => {
+      const rv = dgRevOf(g), who = g.reporter?.name;
+      return `<div class="goal ${rv === '退回修改' ? 's-red' : rv === '已通过' ? 's-green' : 'g-blue'}"><div><span class="tag ${REV_TAG[rv]}">${esc(rv)}</span><span class="tag tg-grey">${esc(g.category || '')}</span>${g.belong ? `<span class="tag tg-blue">${esc(g.belong)}</span>` : ''}${g.dim ? `<span class="tag tg-purple">${esc(g.dim)}</span>` : ''}</div>
+        <div class="t" style="margin-top:4px">${esc(g.title)}</div>
+        <div class="m">${g.measure ? '衡量标准：' + esc(g.measure) + '<br>' : ''}负责人：${esc(g.owners.map(u => u.name).join('、') || '—')}${g.supports.length ? ' · 监督或支持：' + esc(g.supports.map(u => u.name).join('、')) : ''} · 完成时限：${esc(fmtDate(g.deadline) || '—')}${who ? ` · 填报人：${esc(who)}` : ''}</div>
+        ${g.msRaw ? `<div class="ms">${esc(g.msRaw).replace(/\n/g, '<br>')}</div>` : ''}
+        ${rv === '退回修改' ? `<div class="cmt"><b>已退回，等部门修改：</b>${esc(g.reviewNote)}</div><div class="actions"><button class="link" data-dgrok="${g.id}">改为同意</button></div>`
+        : `${g.reviewNote ? `<div class="hint" style="margin-top:6px">上次意见：${esc(g.reviewNote)}</div>` : ''}
+          <textarea data-dgrn="${g.id}" placeholder="${rv === '已通过' ? '如需退回，写下修改意见' : '修改意见（不写就是同意）'}" style="width:100%;margin-top:8px;min-height:44px">${esc(dgrNotes[g.id] || '')}</textarea>
+          <div class="actions"><button class="btn warn" data-dgrback="${g.id}">退回修改</button>${rv === '待审核' ? `<button class="btn ok" data-dgrok="${g.id}">同意</button>` : ''}</div>`}</div>`;
+    }).join('')}
+    ${pendHere.length ? `<div class="actions"><button class="btn pri" id="dgrDeptGo">提交 ${esc(dgrDept)} 审核结果：${withNote.length ? `${withNote.length} 条退回，` : ''}${pendHere.length - withNote.length} 条同意</button></div>` : ''}</div>`;
+  V.innerHTML = h; bindDgRev();
+}
+function bindDgRev() {
+  const V = $('viewDgRev');
+  V.querySelectorAll('[data-dgrf]').forEach(b => b.onclick = () => { dgrFilter = b.dataset.dgrf; renderDgRev(); });
+  V.querySelectorAll('[data-dgrd]').forEach(b => b.onclick = () => { dgrDept = b.dataset.dgrd; renderDgRev(); });
+  V.querySelectorAll('[data-dgrn]').forEach(t => t.oninput = () => { dgrNotes[t.dataset.dgrn] = t.value; });
+  const go = async (items, label) => {   // items: [{g, back:bool}]
+    if (!items.length) return;
+    const recs = items.map(({ g, back }) => ({ recordId: g.id, fields: back
+      ? { [DGF.review]: dgSel(DGF.review, '退回修改'), [DGF.reviewNote]: seg(dgrNotes[g.id].trim()) }
+      : { [DGF.review]: dgSel(DGF.review, '已通过') } }));
+    try {
+      await dgSet(recs);
+      items.forEach(({ g }) => delete dgrNotes[g.id]);
+      const nb = items.filter(x => x.back).length;
+      toast(label || `已处理：${items.length - nb} 条同意${nb ? `，${nb} 条退回` : ''}`, 'ok'); await reload();
+    } catch (err) { toast('保存失败：' + permHint(err), 'err', 0); }
+  };
+  V.querySelectorAll('[data-dgrok]').forEach(b => b.onclick = () => { const g = dgAll.find(x => x.id === b.dataset.dgrok); if (g) { b.disabled = true; go([{ g, back: false }], '已同意'); } });
+  V.querySelectorAll('[data-dgrback]').forEach(b => b.onclick = () => {
+    const g = dgAll.find(x => x.id === b.dataset.dgrback); if (!g) return;
+    if (!(dgrNotes[g.id] || '').trim()) { toast('请先写修改意见，部门负责人才知道怎么改', 'err'); V.querySelector(`[data-dgrn="${g.id}"]`)?.focus(); return; }
+    b.disabled = true; go([{ g, back: true }], '已退回给部门负责人修改');
+  });
+  const dg = $('dgrDeptGo'); if (dg) dg.onclick = () => armThen(dg, '确认提交？再点一次', () => {
+    dg.disabled = true;
+    go(dgrAll().filter(g => g.dept === dgrDept && dgRevOf(g) === '待审核').map(g => ({ g, back: !!(dgrNotes[g.id] || '').trim() })));
+  });
+  const ao = $('dgrAllOk'); if (ao) ao.onclick = () => armThen(ao, '确认全部同意？再点一次', () => {
+    ao.disabled = true;
+    go(dgrAll().filter(g => dgRevOf(g) === '待审核' && !(dgrNotes[g.id] || '').trim()).map(g => ({ g, back: false })));
+  });
 }
 
 /* ---- 粘贴导入 ---- */
