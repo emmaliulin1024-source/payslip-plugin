@@ -530,10 +530,11 @@ const keyOf = (dgId, msLine, source) => `${dgId || ''}|${msLine ? 'ms:' + msLine
 /* ===== 渲染 ===== */
 const revList = () => person?.emp ? qgAll.filter(r => r.year === year && r.rater && r.rater.id === person.emp.id && !(r.emp && r.emp.id === person.emp.id)) : [];
 const pendConfirm = l => l.filter(r => r.status === '待评价人确认');
-const pendRate = l => l.filter(r => (r.status === '已确认' || r.status === '已锁定') && (r.result === '待评价人核定' || r.result === '复核退回'));
+const Q_BY_WEEKS = true;   // 2027 起：季度分 = 周分平均 × 80% + 态度分 × 20%，季度末不再填完成情况、不再核定
+const pendRate = l => Q_BY_WEEKS ? [] : l.filter(r => (r.status === '已确认' || r.status === '已锁定') && (r.result === '待评价人核定' || r.result === '复核退回'));
 const reviewList = () => person?.emp ? qgAll.filter(r => r.year === year && r.reviewer && r.reviewer.id === person.emp.id && !(r.emp && r.emp.id === person.emp.id)) : [];
 const pendRvGoal = l => l.filter(r => r.status === '待复核人确认');
-const pendRvRes = l => l.filter(r => (r.status === '已确认' || r.status === '已锁定') && r.result === '待复核人确认');
+const pendRvRes = l => Q_BY_WEEKS ? [] : l.filter(r => (r.status === '已确认' || r.status === '已锁定') && r.result === '待复核人确认');
 function render() {
   $('main').style.display = '';
   $('yrTag').textContent = year + ' 年度';
@@ -634,6 +635,8 @@ function renderQG() {
       extra = (r.comment ? `<div class="cmt">评价人意见：${esc(r.comment)}</div>` : '') + (r.reviewComment ? `<div class="cmt">复核意见：${esc(r.reviewComment)}</div>` : '') + (!r.comment && !r.reviewComment ? `<div class="cmt">（未填写退回原因）</div>` : '') +
         (redoDone ? `<div class="hint" style="margin-top:4px">已按意见重新提交，这条保留作记录。</div>`
           : (openForm?.type === 'redo' && openForm.id === r.id ? redoForm(r) : `<div class="actions"><button class="btn pri" data-redo="${r.id}">按意见修改后重新提交</button></div>`));
+    } else if ((r.status === '已确认' || r.status === '已锁定') && Q_BY_WEEKS) {
+      extra = `<div class="hint" style="margin-top:6px">每周填周目标时选「对应季度目标」关联到这条；季度末系统按关联的周目标统计完成情况，不用另外填写。</div>`;
     } else if (r.status === '已确认' || r.status === '已锁定') {
       const done = r.actual || r.selfPct !== null;
       extra = (done ? `<div class="done">实际完成：${esc(r.actual || '—')}<br>自评完成度：${r.selfPct !== null ? Math.round(r.selfPct * 100) + '%' : '—'}` +
@@ -647,7 +650,7 @@ function renderQG() {
     } else if (r.status === '待复核人确认') {
       extra = `<div class="wait">⏳ 评价人已确认，等待复核人 ${esc(r.reviewer?.name || '')} 确认</div>`;
     }
-    const resultTag = (r.status === '已确认' || r.status === '已锁定') && r.result ? `<span class="tag ${r.result === '已核定' ? 'tg-green' : r.result === '待评价人核定' ? 'tg-blue' : 'tg-grey'}">${esc(r.result)}</span>` : '';
+    const resultTag = !Q_BY_WEEKS && (r.status === '已确认' || r.status === '已锁定') && r.result ? `<span class="tag ${r.result === '已核定' ? 'tg-green' : r.result === '待评价人核定' ? 'tg-blue' : 'tg-grey'}">${esc(r.result)}</span>` : '';
     return `<div class="goal ${ST_CARD[r.status] || ''}"><div><span class="tag ${ST_TAG[r.status] || 'tg-grey'}">${esc(r.status || '—')}</span>${resultTag}<span class="tag tg-grey">${esc(r.source || '')}</span></div>
       <div class="t" style="margin-top:4px">${esc(r.content)}</div>
       <div class="m">${r.measure ? '衡量标准：' + esc(r.measure) + '<br>' : ''}计划完成：${esc(fmtDate(r.plan) || '—')}${r.dgIds.length ? '<br>对应部门目标：' + esc(r.dgIds.map(dgName).filter(Boolean).join('；')) : ''}</div>
@@ -845,7 +848,7 @@ function renderRev() {
   const done = all.filter(r => r.result === '已核定' || r.result === '待复核人确认');
   const showEval = revList().length > 0 || isAdmin;
   let h = `<div class="card">${qChips(revQ, true, 'data-rq')}
-    <div class="stat" style="${showEval ? '' : 'display:none'}"><div class="st-o"><b>${pc.length}</b><small>待确认目标</small></div><div class="st-p"><b>${pr.length}</b><small>待核定结果</small></div>
+    <div class="stat" style="${showEval && !Q_BY_WEEKS ? '' : 'display:none'}"><div class="st-o"><b>${pc.length}</b><small>待确认目标</small></div><div class="st-p"><b>${pr.length}</b><small>待核定结果</small></div>
     <div class="st-g"><b>${done.length}</b><small>已核定</small></div><div class="st-r"><b>${all.filter(r => r.status === '退回修改').length}</b><small>已退回</small></div></div>
     ${!revList().length && !reviewList().length ? `<div class="empty">${isAdmin ? '你当前选择的人员没有需要他评价或复核的记录。' : '还没有下属提交季度目标。'}</div>` : ''}</div>`;
 
@@ -859,13 +862,12 @@ function renderRev() {
     : `<div class="empty">没有待确认的目标 👍</div>`;
   h += `</div>`;
 
-  h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#7f3bf5"></span>⚖️ 待核定的结果 <span class="cnt">${pr.length}</span></div>`;
-  h += pr.length ? groupByPerson(pr).map(([name, arr]) => `<div class="person-hd"><span><span class="av">${esc(name.slice(-2))}</span>${esc(name)} <span class="cnt">${arr.length}</span></span></div>` +
+  if (!Q_BY_WEEKS) h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#7f3bf5"></span>⚖️ 待核定的结果 <span class="cnt">${pr.length}</span></div>`;
+  if (!Q_BY_WEEKS) h += (pr.length ? groupByPerson(pr).map(([name, arr]) => `<div class="person-hd"><span><span class="av">${esc(name.slice(-2))}</span>${esc(name)} <span class="cnt">${arr.length}</span></span></div>` +
       arr.map(r => rateCard(r, 's-purple')).join('')).join('')
-    : `<div class="empty">没有待核定的结果 👍</div>`;
-  h += `</div>`;
+    : `<div class="empty">没有待核定的结果 👍</div>`) + `</div>`;
 
-  if (done.length) {
+  if (done.length && !Q_BY_WEEKS) {
     h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#34c724"></span>✅ 已核定 <span class="cnt">${done.length}</span></div>
       <table class="tbl"><tr><th>姓名</th><th>季度</th><th>目标</th><th>核定</th><th>得分</th><th></th></tr>
       ${done.map(r => revOpen === 'rate:' + r.id ? `<tr><td colspan="6">${rateCard(r, 's-green')}</td></tr>` :
@@ -953,7 +955,7 @@ function renderReviewPart() {
   let h = `<div class="card"><div class="sec-title"><span class="bar" style="background:#3370ff"></span>🔍 待我复核的目标 <span class="cnt">${pg.length}</span></div>
     ${pg.length ? groupByPerson(pg).map(([name, arr]) => `<div class="person-hd"><span><span class="av">${esc(name.slice(-2))}</span>${esc(name)} <span class="cnt">${arr.length}</span></span>
       <button class="btn ok" data-rvok-all="${arr.map(r => r.id).join(',')}" data-kind="goal">全部同意</button></div>` + arr.map(r => card(r, 'goal')).join('')).join('') : '<div class="empty">没有待复核的目标 👍</div>'}</div>`;
-  h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#3370ff"></span>🔍 待我复核的结果 <span class="cnt">${pr.length}</span></div>
+  if (!Q_BY_WEEKS) h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#3370ff"></span>🔍 待我复核的结果 <span class="cnt">${pr.length}</span></div>
     ${pr.length ? groupByPerson(pr).map(([name, arr]) => `<div class="person-hd"><span><span class="av">${esc(name.slice(-2))}</span>${esc(name)} <span class="cnt">${arr.length}</span></span></div>` + arr.map(r => card(r, 'res')).join('')).join('') : '<div class="empty">没有待复核的结果 👍</div>'}</div>`;
   return h;
 }
@@ -1092,8 +1094,8 @@ const myWeeks = () => person?.emp ? wsAll.filter(w => w.year === year && w.emp &
 const rateWeeks = () => wsAll.filter(w => w.year === year && (isAdmin || (person?.emp && w.rater && w.rater.id === person.emp.id)) && !(person?.emp && w.emp && w.emp.id === person.emp.id && !isAdmin));
 const scored = w => w.leave || w.score > 0;
 const weekEnded = w => w.start && Date.now() >= addDays(w.start, 4);   // 周五起可以打分
-const overdue = w => !scored(w) && !w.backNote && w.seq && curSeq(w.year || year) - w.seq >= 2;
-const pendRateW = () => rateWeeks().filter(w => !scored(w) && !w.backNote && weekEnded(w) && w.seq <= maxSeq(year) && (isAdmin ? w.rater && person?.emp && w.rater.id === person.emp.id : true));
+const overdue = w => !scored(w) && !w.backNote && w.itemIds.length && w.seq && curSeq(w.year || year) - w.seq >= 2;
+const pendRateW = () => rateWeeks().filter(w => !scored(w) && !w.backNote && w.itemIds.length && weekEnded(w) && w.seq <= maxSeq(year) && (isAdmin ? w.rater && person?.emp && w.rater.id === person.emp.id : true));
 function myCats() {
   const d = person?.dept || '';
   const mine = catOpts.filter(o => { const p = o.split('｜')[0].replace(/部$/, ''); return p && d.startsWith(p); });
@@ -1132,7 +1134,7 @@ async function renderWeek() {
   const cats = myCats();
   let h = `<div class="card"><div class="row"><label>周次</label><select id="wkSel">${opts.map(i => `<option value="${i}" ${i === n ? 'selected' : ''}>${wLabel(year, i)}${relName(year, i) ? ' · ' + relName(year, i) : ''}</option>`).join('')}</select>
       <span class="tag tg-grey">${qOfSeq(n)}</span>${w ? `<span class="tag ${locked ? 'tg-green' : 'tg-blue'}">${locked ? (w.leave ? '本周不计（休假）' : '已评分') : '待评分'}</span>` : ''}</div>
-    <div class="hint" style="margin-top:6px">每周一前填好本周计划；周五前勾选完成情况、补充计划外完成的工作并写总结；评价人 3 天内打分。打完分后这一周就不能再改了。</div>
+    <div class="hint" style="margin-top:6px">每周一前填好本周计划；周五前勾选完成情况、补充计划外完成的工作并写总结；评价人 3 天内打分。打完分后这一周就不能再改了。没填周目标的周按 1 分计入季度周分平均（休假请勾选「本周休假」）。</div>
     ${!plan.length && pastMon && !locked && !w?.leave ? `<div class="cmt">这一周还没有计划内目标，计划应在周一前填好。</div>` : ''}
     ${w?.backNote && !locked ? `<div class="cmt"><b>评价人退回修改：</b>${esc(w.backNote)}<br>请按意见修改目标或总结，改好后点下面的按钮。<div class="actions" style="margin-top:6px"><button class="btn pri" id="wResubmit">已修改，重新提交给评价人</button></div></div>` : ''}</div>`;
   if (locked) {
@@ -1230,7 +1232,7 @@ let wrQDef = +(store.get('qg-wr-q') || 3), wrPick = {}, wrNotes = {};
 async function renderWRate() {
   const V = $('viewWRate'), all = rateWeeks().filter(w => w.seq && w.seq <= maxSeq(year));
   const mine = isAdmin ? all.filter(w => person?.emp && w.rater && w.rater.id === person.emp.id) : all;
-  const todo = mine.filter(w => !scored(w) && !w.backNote && weekEnded(w)).sort((a, b) => a.seq - b.seq || a.name.localeCompare(b.name, 'zh'));
+  const todo = mine.filter(w => !scored(w) && !w.backNote && w.itemIds.length && weekEnded(w)).sort((a, b) => a.seq - b.seq || a.name.localeCompare(b.name, 'zh'));
   const back = mine.filter(w => !scored(w) && w.backNote), late = todo.filter(overdue), done = mine.filter(scored).sort((a, b) => b.seq - a.seq);
   const list = wrFilter === 'todo' ? todo : wrFilter === 'back' ? back : done.slice(0, 60);
   const stats = {}; for (const w of list) stats[w.id] = calc(await loadItems(w.itemIds), w.leave);
@@ -1385,7 +1387,7 @@ function bindHrWeek() {
 
 /* ===== 季度态度评价（B 分） ===== */
 const AT = 'tblwNiNlU1Ui4QO5';
-const ATF = { title: 'fldE4zvqvn', year: 'fldIYnZrtx', name: 'fldjck3gf6', emp: 'fldAwBEkHe', rater: 'fldTJno8KV', q: 'fld1E6pF6r', example: 'fldrmGRwxM', b: 'fld6ImduzH', kh: 'fldnQ2bZB0' };
+const ATF = { title: 'fldE4zvqvn', year: 'fldIYnZrtx', name: 'fldjck3gf6', emp: 'fldAwBEkHe', rater: 'fldTJno8KV', q: 'fld1E6pF6r', example: 'fldrmGRwxM', b: 'fld6ImduzH', kh: 'fldnQ2bZB0', wAvg: 'fldicGnRIJ', qScore: 'fldw40AHUk' };
 const AT_ITEMS = [['fldNaOU6nn', '严格认真'], ['fldYhnLIiR', '主动高效'], ['fldUjLhDOi', '团结协作'], ['fldPIF0DzI', '客户意识'], ['fldfuz6sxw', '学习总结']];
 const AT_OPT = { [ATF.year]: { 2027: 'optXVRiCIS', 2028: 'optKeD9ckC', 2029: 'optHruF2lC', 2030: 'opt3Gqysqz', 2031: 'optiRQAlpN', 2032: 'optS5u0nlr' },
   [ATF.q]: { Q1: 'optzK2cJKG', Q2: 'optOkOhT10', Q3: 'optubvPh0o', Q4: 'optpOSikqF' } };
@@ -1403,7 +1405,7 @@ async function loadAtt() {
         const f = r.fields || {};
         const scores = AT_ITEMS.map(([id]) => num(f[id]));
         atAll.push({ id: r.recordId, year: text(f[ATF.year]), q: text(f[ATF.q]), name: text(f[ATF.name]).trim(), emp: users(f[ATF.emp])[0] || null,
-          rater: users(f[ATF.rater])[0] || null, khIds: linkIds(f[ATF.kh]), example: text(f[ATF.example]), scores,
+          rater: users(f[ATF.rater])[0] || null, khIds: linkIds(f[ATF.kh]), example: text(f[ATF.example]), scores, wAvg: num(f[ATF.wAvg]), qScore: num(f[ATF.qScore]),
           done: scores.every(s => s >= 1 && s <= 5) && (scores.every(s => s === 3) || !!text(f[ATF.example]).trim()) });
       }
       pageToken = res.hasMore ? res.pageToken : undefined;
@@ -1428,30 +1430,76 @@ const curQ = () => (+year === new Date(Date.now()).getFullYear() ? quarterOf(Dat
 const attDue = q => { const end = qEnd(year, q); return Date.now() >= end - 14 * DAY; };
 const pendAtt = () => { const subs = mySubs(); let n = 0; for (const q of ['Q1', 'Q2', 'Q3', 'Q4']) if (attDue(q)) n += subs.filter(p => !atOf(p, q)?.done).length; return n; };
 
+/* 季度评价：周分平均（每周打分汇总）× 80% + 态度分 × 20% */
+const sameEmp = (p, w) => (p.emp && w.emp && p.emp.id === w.emp.id) || (p.khId && (w.khIds || []).includes(p.khId));
+const qRange = q => { const f = { Q1: 1, Q2: 14, Q3: 27, Q4: 40 }[q]; return [f, q === 'Q4' ? maxSeq(year) : Math.min(f + 12, maxSeq(year))]; };
+const MISS_SCORE = 1;   // 员工没填周目标的周，按 1 分计入周分平均
+function qWeekStat(p, q) {
+  const all = wsAll.filter(w => w.year === year && w.seq && sameEmp(p, w));
+  const ws = all.filter(w => w.seq <= maxSeq(year) && qOfSeq(w.seq) === q).sort((a, b) => a.seq - b.seq);
+  const sc = ws.filter(w => !w.leave && w.score > 0), leave = ws.filter(w => w.leave).length;
+  const unscored = ws.filter(w => !scored(w) && w.itemIds.length && weekEnded(w));
+  const empty = ws.filter(w => !scored(w) && !w.itemIds.length && weekEnded(w)).map(w => w.seq);   // 有周记录但一条目标都没填
+  const first = all.length ? Math.min(...all.map(w => w.seq)) : 999;   // 从这个人第一条周记录算起（新入职的不算入职前的周）
+  const [a, b] = qRange(q), noRec = [];
+  for (let n = Math.max(a, first); n <= b; n++) if (Date.now() >= addDays(weekStartOf(year, n), 4) && !ws.some(w => w.seq === n)) noRec.push(n);
+  const missing = [...empty, ...noRec].sort((x, y) => x - y);
+  const n = sc.length + missing.length;
+  const avg = n ? Math.round((sc.reduce((t, w) => t + w.score, 0) + missing.length * MISS_SCORE) / n * 100) / 100 : null;
+  return { ws, sc, leave, unscored, missing, avg };
+}
+const qScoreOf = (w, b) => w !== null && w !== undefined && b !== null && b !== undefined ? Math.round((w * 0.8 + b * 0.2) * 100) / 100 : null;
+const atLoading = new Set();
+function qGoalHtml(p, q, ws) {
+  const ids = ws.flatMap(w => w.itemIds), k = (p.emp?.id || p.khId) + q;
+  if (ids.some(id => !wiCache.has(id)) && !atLoading.has(k)) { atLoading.add(k); loadItems(ids).then(() => renderRev()); return '<div class="hint">正在读取周目标…</div>'; }
+  const seqOf = {}; for (const w of ws) for (const id of w.itemIds) seqOf[id] = w.seq;
+  const items = ids.map(id => wiCache.get(id)).filter(Boolean);
+  const goals = qgAll.filter(r => r.year === year && r.q === q && (r.status === '已确认' || r.status === '已锁定') && ((p.emp && r.emp && r.emp.id === p.emp.id) || (p.khId && r.khIds.includes(p.khId))));
+  if (!goals.length) return '<div class="hint">这个季度没有已确认的季度目标。</div>';
+  const unlinked = items.filter(i => !i.qgIds.length).length;
+  return goals.map(g => {
+    const lk = items.filter(i => i.qgIds.includes(g.id)), plan = lk.filter(i => i.type === '计划内');
+    const done = plan.filter(i => i.done).length + lk.filter(i => i.type === '计划外完成').length, pct = plan.length ? Math.round(done / plan.length * 100) : null;
+    return `<div class="goal ${!lk.length ? 's-orange' : pct >= 100 ? 's-green' : 'g-blue'}" style="margin-top:6px"><div class="t">${esc(g.content)}</div>
+      ${g.measure ? `<div class="m">衡量标准：${esc(g.measure)}</div>` : ''}
+      ${lk.length ? `<div class="m"><b>关联周目标 ${lk.length} 条，完成 ${done} 条${pct !== null ? `（${pct}%）` : ''}</b></div>
+        ${lk.sort((a, b) => seqOf[a.id] - seqOf[b.id]).map(i => `<div class="m" style="margin:1px 0">W${pad(seqOf[i.id])} ${i.type === '计划外完成' ? '➕' : i.done ? '✅' : '⬜'} ${esc(i.content)}</div>`).join('')}`
+        : '<div class="cmt">本季度没有关联的周目标，请对照目标自行核定完成情况（仅供参考，不计分）。</div>'}</div>`;
+  }).join('') + (unlinked ? `<div class="hint" style="margin-top:4px">另有 ${unlinked} 条周目标没有关联季度目标（日常工作），只计入周分。</div>` : '');
+}
 function attHtml() {
   const subs = mySubs();
   if (!subs.length || !atTbl) return '';
   if (!atQ) atQ = curQ();
-  const due = attDue(atQ), list = subs.map(p => ({ p, r: atOf(p, atQ) }));
+  const due = attDue(atQ), list = subs.map(p => ({ p, r: atOf(p, atQ), st: qWeekStat(p, atQ) }));
   const doneN = list.filter(x => x.r?.done).length;
-  let h = `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>🤝 季度态度评价 <span class="cnt">${doneN}/${subs.length}</span></div>
+  let h = `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>📊 季度评价 <span class="cnt">${doneN}/${subs.length}</span></div>
     ${qChips(atQ, false, 'data-atq')}
-    <div class="hint">每季度末给每位下属评一次，5 项各 1–5 分，平均分就是这一季的态度分（B 分）。<b>打了 1、2、4、5 分时必须写典型事例</b>：时间＋做了什么＋结果。员工能看到自己的分数和事例。</div>
-    ${!due ? `<div class="hint" style="margin-top:4px">${atQ} 还没到季度末，现在评也可以，季度最后两周起会在「待我处理」上提醒。</div>` : ''}`;
-  for (const { p, r } of list) {
+    <div class="hint"><b>季度分 = 本季度周分平均 × 80% + 态度分 × 20%。</b>周分由每周打分自动汇总（员工没填周目标的周按 1 分计），季度目标完成情况由系统按关联的周目标统计（仅供参考）。季度末你只需要打态度分：5 项各 1–5 分，<b>打了 1、2、4、5 分时必须写典型事例</b>（时间＋做了什么＋结果）。员工能看到自己的分数和事例。</div>
+    ${!due ? `<div class="hint" style="margin-top:4px">${atQ} 还没到季度末，季度最后两周起会在这里提醒。</div>` : ''}`;
+  for (const { p, r, st } of list) {
     const key = (p.emp?.id || p.khId) + ':' + atQ, open = atOpen === key;
-    const avg = r ? atAvg(r.scores) : null;
+    const b = r?.done ? atAvg(r.scores) : null, qs = r?.done ? (r.qScore ?? qScoreOf(st.avg, b)) : null;
     h += `<div class="person-hd"><span><span class="av">${esc(p.name.slice(-2))}</span>${esc(p.name)}${p.dept ? ` <span class="hint">${esc(p.dept)}</span>` : ''}
-        ${r?.done ? `<span class="tag tg-green">态度分 ${avg.toFixed(2)}</span>` : r ? '<span class="tag tg-orange">未填完</span>' : due ? '<span class="tag tg-red">待评价</span>' : ''}</span>
+        <span class="tag tg-blue">周分 ${st.avg !== null ? st.avg.toFixed(2) : '—'}</span>${r?.done ? `<span class="tag tg-purple">态度 ${b.toFixed(2)}</span>${qs !== null ? `<span class="tag tg-green">季度分 ${qs.toFixed(2)}</span>` : ''}` : r ? '<span class="tag tg-orange">未填完</span>' : due ? '<span class="tag tg-red">待评价</span>' : ''}</span>
       <button class="link" data-atopen="${key}">${open ? '收起' : r?.done ? '查看/修改' : '评价'}</button></div>`;
     if (open) {
       const d = atDraft[key] || (atDraft[key] = { scores: r ? r.scores.slice() : [null, null, null, null, null], example: r?.example || '' });
-      const a = atAvg(d.scores);
-      h += `<div class="draft">${AT_ITEMS.map(([id, label], i) => `<div class="row" style="margin:4px 0"><span style="width:72px">${label}</span>
+      const a = atAvg(d.scores), preview = qScoreOf(st.avg, a);
+      h += `<div class="draft">
+        <div class="grp" style="margin-top:0">📅 周评分（${st.sc.length} 周已打分${st.leave ? `，休假 ${st.leave} 周不计` : ''}）　平均 <b class="score">${st.avg !== null ? st.avg.toFixed(2) : '—'}</b></div>
+        <div class="m">${[...st.ws.filter(w => !st.missing.includes(w.seq)).map(w => [w.seq, w.leave ? '休假' : w.score > 0 ? w.score.toFixed(2) : '<span style="color:#d83931">未打分</span>']), ...st.missing.map(n => [n, `<span style="color:#b25c00">未填 ${MISS_SCORE}</span>`])]
+          .sort((x, y) => x[0] - y[0]).map(([n, t]) => `W${pad(n)} ${t}`).join('　') || '这个季度还没有周记录'}</div>
+        ${st.unscored.length ? `<div class="cmt">还有 ${st.unscored.length} 周没打周分（${st.unscored.map(w => 'W' + pad(w.seq)).join('、')}），请先到「🗓️ 周评分」打完，才能提交季度评价。</div>` : ''}
+        ${st.missing.length ? `<div class="hint" style="color:#b25c00">有 ${st.missing.length} 周员工没有填周目标，每周按 ${MISS_SCORE} 分计入平均。</div>` : ''}
+        <div class="grp">🎯 季度目标完成情况（系统统计，仅供参考）</div>${qGoalHtml(p, atQ, st.ws)}
+        <div class="grp">🤝 态度评价</div>
+        ${AT_ITEMS.map(([id, label], i) => `<div class="row" style="margin:4px 0"><span style="width:72px">${label}</span>
           <span class="chips" style="margin:0">${[1, 2, 3, 4, 5].map(v => `<button class="${d.scores[i] === v ? 'on' : ''}" data-ats="${key}|${i}|${v}">${v}</button>`).join('')}</span></div>`).join('')}
         <div class="f"><small>典型事例${d.scores.some(s => s && s !== 3) ? ' *' : '（全部 3 分时可不填）'}</small><textarea data-atex="${key}" placeholder="例如：3 月 10 日主动牵头整理签证材料，提前 5 天完成，避免 2 人逾期">${esc(d.example)}</textarea></div>
-        <div class="row" style="justify-content:space-between;margin-top:8px"><span>平均分：<b class="score">${a === null ? '—' : a.toFixed(2)}</b></span>
-          <span class="row"><button class="btn" data-atcancel>取消</button><button class="btn pri" data-atgo="${key}">${r ? '保存修改' : '提交评价'}</button></span></div></div>`;
+        <div class="done" style="margin-top:8px">季度分 = 周分平均 ${st.avg !== null ? st.avg.toFixed(2) : '—'} × 80% + 态度分 ${a === null ? '—' : a.toFixed(2)} × 20% = <b class="score">${preview === null ? '—' : preview.toFixed(2)}</b></div>
+        <div class="actions"><button class="btn" data-atcancel>取消</button><button class="btn pri" data-atgo="${key}">${r ? '保存修改' : '提交季度评价'}</button></div></div>`;
     }
   }
   return h + '</div>';
@@ -1467,7 +1515,9 @@ function bindAtt(V, rerender) {
     if (!p) return;
     if (d.scores.some(s => !s)) { toast('5 项都要打分', 'err'); return; }
     if (d.scores.some(s => s !== 3) && !d.example.trim()) { toast('有 1、2、4、5 分的项，请写典型事例', 'err'); return; }
-    const f = { [ATF.example]: seg(d.example.trim()) };
+    const st = qWeekStat(p, atQ);
+    if (st.unscored.length) { toast(`还有 ${st.unscored.length} 周没打周分，请先到「周评分」打完`, 'err'); return; }
+    const f = { [ATF.example]: seg(d.example.trim()), [ATF.wAvg]: st.avg, [ATF.qScore]: qScoreOf(st.avg, atAvg(d.scores)) };
     AT_ITEMS.forEach(([id], i) => f[id] = d.scores[i]);
     b.disabled = true;
     try {
@@ -1481,7 +1531,7 @@ function bindAtt(V, rerender) {
         await atTbl.addRecords([{ fields: f }]);
       }
       delete atDraft[key]; atOpen = null;
-      toast(`已保存 ${p.name} ${atQ} 态度评价，平均分 ${atAvg(d.scores).toFixed(2)}`, 'ok');
+      { const qs = qScoreOf(st.avg, atAvg(d.scores)); toast(`已保存 ${p.name} ${atQ} 季度评价：态度 ${atAvg(d.scores).toFixed(2)}${qs !== null ? `，季度分 ${qs.toFixed(2)}` : ''}`, 'ok'); }
       await loadAtt(); render();
     } catch (e) { b.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
   });
@@ -1491,8 +1541,8 @@ function myAttHtml() {
   const mine = atAll.filter(r => r.year === year && person && ((person.emp && r.emp && r.emp.id === person.emp.id) || r.khIds.includes(person.id)) && r.done)
     .sort((a, b) => a.q.localeCompare(b.q));
   if (!mine.length) return '';
-  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>🤝 我的季度态度评价</div>
-    ${mine.map(r => `<div class="goal g-blue"><div><span class="tag tg-grey">${esc(r.q)}</span><span class="tag tg-green">态度分 ${atAvg(r.scores).toFixed(2)}</span><span class="hint">评价人 ${esc(r.rater?.name || '')}</span></div>
+  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>📊 我的季度评价</div>
+    ${mine.map(r => `<div class="goal g-blue"><div><span class="tag tg-grey">${esc(r.q)}</span>${r.wAvg !== null ? `<span class="tag tg-blue">周分平均 ${r.wAvg.toFixed(2)}</span>` : ''}<span class="tag tg-purple">态度分 ${atAvg(r.scores).toFixed(2)}</span>${r.qScore !== null ? `<span class="tag tg-green">季度分 ${r.qScore.toFixed(2)}</span>` : ''}<span class="hint">评价人 ${esc(r.rater?.name || '')}</span></div>
       <div class="m" style="margin-top:4px">${AT_ITEMS.map(([, l], i) => `${l} <b>${r.scores[i]}</b>`).join('　')}</div>
       ${r.example ? `<div class="done">${esc(r.example)}</div>` : ''}</div>`).join('')}</div>`;
 }
@@ -1502,7 +1552,7 @@ function hrAttHtml() {
   const people = khRows.filter(p => !hrDept || p.dept === hrDept);
   const miss = people.filter(p => !atAll.some(r => r.year === year && r.q === hrQ && r.done && ((p.emp && r.emp && r.emp.id === p.emp.id) || r.khIds.includes(p.id))));
   const by = {}; for (const p of miss) { const k = p.rater?.name || '未设置评价人'; (by[k] = by[k] || []).push(p.name); }
-  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>🤝 ${hrQ} 季度态度评价 <span class="cnt">未评 ${miss.length} / ${people.length}</span></div>
+  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>📊 ${hrQ} 季度评价 <span class="cnt">未评 ${miss.length} / ${people.length}</span></div>
     ${miss.length ? `<table class="tbl"><tr><th>评价人</th><th>人数</th><th>还没评的人</th></tr>${Object.entries(by).map(([k, arr]) => `<tr><td>${esc(k)}</td><td>${arr.length}</td><td>${esc(arr.join('、'))}</td></tr>`).join('')}</table>` : '<div class="empty">全部评完了 👍</div>'}</div>`;
 }
 
@@ -1524,7 +1574,7 @@ const M_OPT = {
 const M_CATS = ['业务目标', '关系维护', '管理目标'];
 const M_REVIEW = [['bizReview', '业务目标完成情况复盘（KISS）', '保持 / 改进 / 停止 / 开始'], ['mgmtReview', '管理目标完成情况复盘（KISS）', '保持 / 改进 / 停止 / 开始'], ['improve', '优化体系、管理提升工作', '没有可写「无」']];
 const M_FB = [['fbPos', '正面反馈'], ['fbFix', '修正性反馈'], ['fbSkill', '技能反馈']];
-let mrTbl = null, miTbl = null, mrAll = [], miAll = [], mSel = null, mrOpen = null, mrFilter = 'todo', hrMonth = null, mNewCat = '业务目标';
+let mrTbl = null, miTbl = null, mrAll = [], miAll = [], mSel = null, mrOpen = null, mrFilter = 'todo', hrMonth = null, mNewCat = '业务目标', mForm = null, mEditId = null, mDgOpen = null;
 
 const mSelOpt = (fid, name) => { const id = M_OPT[fid]?.[name]; return id ? { id, text: String(name) } : null; };
 const mEnd = (y, m) => new Date(+y, m, 0).getTime();            // 当月最后一天
@@ -1585,7 +1635,7 @@ function mItemHtml(it, editable, started) {
       <div style="flex:1"><div class="t">${it.type === '月中新增' ? '<span class="tag tg-blue">新增</span>' : ''}${it.key ? '<span class="tag tg-orange">重点</span>' : ''}${it.group ? `<span class="tag tg-grey">${esc(it.group)}</span>` : ''}${esc(it.content)}</div>
         <div class="m">${it.deadline ? '截止 ' + esc(fmtDate(it.deadline)) : ''}${it.dgTitle ? `${it.deadline ? '　' : ''}部门目标：${esc(it.dgTitle)}` : ''}</div>
         ${!it.done && started ? (editable ? `<input type="text" data-mnote="${it.id}" value="${esc(it.note)}" placeholder="未完成时写一下进展" style="margin-top:6px;width:100%">` : (it.note ? `<div class="hint">未完成说明：${esc(it.note)}</div>` : '')) : ''}</div>
-      ${editable ? `<button class="link del" data-mdel="${it.id}">删除</button>` : ''}</div></div>`;
+      ${editable ? `<div style="display:flex;flex-direction:column;gap:4px"><button class="link" data-medit="${it.id}">修改</button><button class="link del" data-mdel="${it.id}">删除</button></div>` : ''}</div></div>`;
 }
 function mGrouped(items, fn) {
   return M_CATS.map(c => { const arr = items.filter(i => i.cat === c).sort((a, b) => a.group.localeCompare(b.group, 'zh')); return arr.length ? `<div class="grp">${c}（${arr.length}）</div>${arr.map(fn).join('')}` : ''; }).join('');
@@ -1604,7 +1654,7 @@ function renderMonth() {
   const status = !r ? '未开始' : locked ? (r.skip ? '本月不计' : `已评分 ${r.score?.toFixed(2) ?? ''}`) : r.submitted ? '已提交，等待评价' : '未提交';
   let h = `<div class="card"><div class="row"><label>月份</label><select id="mSel">${opts.map(i => `<option value="${i}" ${i === m ? 'selected' : ''}>${year} 年 ${i} 月${i === cur ? ' · 本月' : i === cur + 1 ? ' · 下月' : i === cur - 1 ? ' · 上月' : ''}</option>`).join('')}</select>
       <span class="tag ${locked ? 'tg-green' : r?.submitted ? 'tg-blue' : 'tg-grey'}">${status}</span></div>
-    <div class="hint" style="margin-top:6px">每月 3 日前：填好本月目标，并完成上个月的勾选、复盘和提交。下月目标请切换到下个月填写，${esc(rater?.name || '评价人')}打分时会一起看到。评分后这个月就不能再改了。</div>
+    <div class="hint" style="margin-top:6px">月度目标自己添加就行，不需要${esc(rater?.name || '评价人')}确认；可以从下面的部门年度目标一键加入，加错了随时修改。月底勾选完成情况、写复盘，次月 3 日前提交述职，${esc(rater?.name || '评价人')}再打分。打分后这个月就不能再改了。</div>
     ${!rater ? '<div class="cmt">人力还没有给你设置月度评价人，请联系人力。</div>' : ''}</div>`;
   if (locked) {
     h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#34c724"></span>⭐ ${esc(r.rater?.name || '')} 的评价</div>
@@ -1617,14 +1667,32 @@ function renderMonth() {
     ${items.length ? mGrouped(items, it => mItemHtml(it, !locked, started)) : '<div class="empty">还没有目标</div>'}`;
   if (!locked) {
     const lateAdd = Date.now() >= new Date(+year, m - 1, 4).getTime();
-    h += `<div class="draft" style="margin-top:10px"><div class="row">${M_CATS.map(c => `<label><input type="radio" name="mcat" value="${c}" ${mNewCat === c ? 'checked' : ''}> ${c}</label>`).join('')}</div>
-      <div class="f"><small>目标内容 *</small><input type="text" id="miC" placeholder="写清数量、标准和完成时间"></div>
-      <div class="row"><div class="f"><small>分组（可选）</small><input type="text" id="miG" placeholder="如：招聘、人才培养" style="width:150px"></div>
-        <div class="f"><small>截止时间</small><input type="date" id="miD" value="${isoDate(mEnd(year, m))}"></div>
-        <div class="f"><small>类型</small><select id="miT"><option ${lateAdd ? '' : 'selected'}>计划内</option><option ${lateAdd ? 'selected' : ''}>月中新增</option></select></div>
-        <label style="margin-top:18px"><input type="checkbox" id="miK"> 重点</label></div>
-      <div class="f"><small>对应部门年度目标（可选）</small><select id="miDg"><option value="">不关联</option>${dgOpts.map(g => `<option value="${g.id}">${esc(g.dept)} · ${esc(g.title)}</option>`).join('')}</select></div>
-      <div class="actions"><button class="btn pri" id="miAdd">添加</button></div></div>`;
+    // 上个月没完成的，可以一键带到本月
+    const prevLeft = m > 1 && person?.emp ? itemsOf(person.emp.id, year, m - 1).filter(i => !i.done && !items.some(x => x.content === i.content)) : [];
+    if (prevLeft.length) h += `<div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="mCarry">把 ${m - 1} 月没完成的 ${prevLeft.length} 条带到本月</button></div>`;
+    // 部门年度目标：点「加入」填进下面的表单，确认后添加
+    const uid = person?.emp?.id, mine = dgAll.filter(g => g.year === year && g.status !== '已取消' && g.status !== '已完成' && (myDepts.includes(g.dept) || g.owners.some(u => u.id === uid) || g.supports.some(u => u.id === uid)));
+    if (mine.length) {
+      const inMonth = ms => ms.ts && ms.ts >= mStart(year, m) && ms.ts <= mEnd(year, m);
+      const open = mDgOpen ?? !items.length;
+      h += `<div class="draft" style="margin-top:10px;background:#fff"><div class="row" style="justify-content:space-between"><b>🏢 从部门年度目标加入（${mine.length}）</b><button class="link" id="mDgToggle">${open ? '收起' : '展开'}</button></div>
+        ${open ? `<div class="hint">点「加入」会把内容填进下面的表单，可以改一改再点「添加」。橙色是本月到期的里程碑。</div>` + mine.map(g => {
+          const ms = splitMilestones(g.msRaw, year), used = items.filter(i => i.dgId === g.id).length;
+          return `<div class="goal g-blue" style="margin-top:8px"><div class="row" style="align-items:flex-start"><div style="flex:1"><div class="t">${g.category === '管理目标' ? '<span class="tag tg-purple">管理</span>' : ''}${esc(g.title)}${used ? ` <span class="tag tg-green">本月已加入 ${used} 条</span>` : ''}</div>
+            <div class="m">${esc(g.dept)}${g.measure ? ' · ' + esc(g.measure) : ''}</div></div><button class="link" data-mdgadd="${g.id}|">加入</button></div>
+            ${ms.map((x, i) => `<div class="row" style="margin-top:4px;${inMonth(x) ? 'background:#fff7e6;border-radius:6px;padding:2px 6px' : ''}"><span class="m" style="flex:1">${inMonth(x) ? '⏰ ' : '· '}${esc(x.node)}${x.dateStr ? '（' + esc(x.dateStr) + '）' : ''}</span><button class="link" data-mdgadd="${g.id}|${i}">加入</button></div>`).join('')}</div>`;
+        }).join('') : ''}</div>`;
+    }
+    const e = mForm || { cat: mNewCat, content: '', group: '', deadline: isoDate(mEnd(year, m)), type: lateAdd ? '月中新增' : '计划内', key: false, dgId: '' };
+    h += `<div class="draft" style="margin-top:10px" id="mFormBox"><div class="grp" style="margin-top:0">${mEditId ? '✏️ 修改目标' : '➕ 添加本月目标'}</div>
+      <div class="row">${M_CATS.map(c => `<label><input type="radio" name="mcat" value="${c}" ${e.cat === c ? 'checked' : ''}> ${c}</label>`).join('')}</div>
+      <div class="f"><small>目标内容 *</small><input type="text" id="miC" value="${esc(e.content)}" placeholder="写清数量、标准和完成时间"></div>
+      <div class="row"><div class="f"><small>分组（可选）</small><input type="text" id="miG" value="${esc(e.group)}" placeholder="如：招聘、人才培养" style="width:150px"></div>
+        <div class="f"><small>截止时间</small><input type="date" id="miD" value="${esc(e.deadline)}"></div>
+        <div class="f"><small>类型</small><select id="miT"><option ${e.type === '计划内' ? 'selected' : ''}>计划内</option><option ${e.type === '月中新增' ? 'selected' : ''}>月中新增</option></select></div>
+        <label style="margin-top:18px"><input type="checkbox" id="miK" ${e.key ? 'checked' : ''}> 重点</label></div>
+      <div class="f"><small>对应部门年度目标（可选）</small><select id="miDg"><option value="">不关联</option>${dgOpts.map(g => `<option value="${g.id}" ${g.id === e.dgId ? 'selected' : ''}>${esc(g.dept)} · ${esc(g.title)}</option>`).join('')}</select></div>
+      <div class="actions">${mEditId || mForm ? '<button class="btn" id="miCancel">取消</button>' : ''}<button class="btn pri" id="miAdd">${mEditId ? '保存修改' : '添加'}</button></div></div>`;
   }
   h += '</div>';
   if (started || r) {
@@ -1635,23 +1703,59 @@ function renderMonth() {
       ${locked ? '' : `<div class="actions"><button class="btn" id="mSave">保存</button><button class="btn pri" id="mSubmit">${r?.submitted ? '重新提交' : '提交述职'}</button></div>`}</div>`;
   }
   V.innerHTML = h;
-  $('mSel').onchange = () => { mSel = +$('mSel').value; renderMonth(); };
-  V.querySelectorAll('input[name=mcat]').forEach(x => x.onchange = () => { mNewCat = x.value; });
+  $('mSel').onchange = () => { mSel = +$('mSel').value; mForm = null; mEditId = null; renderMonth(); };
+  V.querySelectorAll('input[name=mcat]').forEach(x => x.onchange = () => { mNewCat = x.value; if (mForm) mForm.cat = x.value; });
+  const formFields = () => {
+    const g = dgAll.find(x => x.id === $('miDg').value), ro = myRoster(), cat = V.querySelector('input[name=mcat]:checked')?.value || mNewCat;
+    const f = { [MIF.content]: seg($('miC').value.trim()), [MIF.cat]: mSelOpt(MIF.cat, cat), [MIF.type]: mSelOpt(MIF.type, $('miT').value),
+      [MIF.group]: seg($('miG').value.trim()), [MIF.key]: $('miK').checked, [MIF.deadline]: fromIso($('miD').value),
+      [MIF.dgTitle]: seg(g ? g.title : ''), [MIF.dgId]: seg(g ? g.id : '') };
+    if (ro?.mRater) f[MIF.rater] = [{ id: ro.mRater.id }];
+    return f;
+  };
+  const tg = $('mDgToggle'); if (tg) tg.onclick = () => { mDgOpen = !(mDgOpen ?? !items.length); renderMonth(); };
+  V.querySelectorAll('[data-mdgadd]').forEach(b => b.onclick = () => {
+    const [gid, idx] = b.dataset.mdgadd.split('|'), g = dgAll.find(x => x.id === gid); if (!g) return;
+    const ms = idx === '' ? null : splitMilestones(g.msRaw, year)[+idx];
+    const inM = ms?.ts && ms.ts >= mStart(year, m) && ms.ts <= mEnd(year, m);
+    mEditId = null;
+    mForm = { cat: g.category === '管理目标' ? '管理目标' : '业务目标', content: ms ? ms.node : g.title, group: g.belong || '', deadline: isoDate(inM ? ms.ts : mEnd(year, m)),
+      type: Date.now() >= new Date(+year, m - 1, 4).getTime() ? '月中新增' : '计划内', key: false, dgId: g.id };
+    renderMonth(); setTimeout(() => { $('mFormBox')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('miC')?.focus(); }, 50);
+  });
+  V.querySelectorAll('[data-medit]').forEach(b => b.onclick = () => {
+    const it = miAll.find(i => i.id === b.dataset.medit); if (!it) return;
+    mEditId = it.id; mForm = { cat: it.cat, content: it.content, group: it.group, deadline: isoDate(it.deadline), type: it.type, key: it.key, dgId: it.dgId };
+    renderMonth(); setTimeout(() => $('mFormBox')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+  });
+  const mc = $('miCancel'); if (mc) mc.onclick = () => { mForm = null; mEditId = null; renderMonth(); };
+  const carry = $('mCarry'); if (carry) carry.onclick = () => armThen(carry, '确认带过来？再点一次', async () => {
+    carry.disabled = true;
+    try {
+      await ensureMR(m);
+      const ro = myRoster(), prev = itemsOf(person.emp.id, year, m - 1).filter(i => !i.done && !items.some(x => x.content === i.content));
+      const recs = prev.map(i => { const f = { [MIF.content]: seg(i.content), [MIF.month]: m, [MIF.mgr]: [{ id: person.emp.id }], [MIF.cat]: mSelOpt(MIF.cat, i.cat), [MIF.type]: mSelOpt(MIF.type, '计划内'),
+        [MIF.group]: seg(i.group), [MIF.key]: i.key, [MIF.year]: mSelOpt(MIF.year, year), [MIF.deadline]: mEnd(year, m), [MIF.dgTitle]: seg(i.dgTitle), [MIF.dgId]: seg(i.dgId) };
+        if (ro?.mRater) f[MIF.rater] = [{ id: ro.mRater.id }]; for (const k of Object.keys(f)) if (f[k] === null) delete f[k]; return { fields: f }; });
+      await miTbl.addRecords(recs); toast(`已带过来 ${recs.length} 条`, 'ok'); await loadMonthly(); renderMonth();
+    } catch (e) { carry.disabled = false; toast('添加失败：' + permHint(e), 'err', 0); }
+  });
   const add = $('miAdd'); if (add) add.onclick = async () => {
     const c = $('miC').value.trim(); if (!c) { toast('请填写目标内容', 'err'); return; }
     add.disabled = true;
     try {
-      await ensureMR(m);
-      const g = dgAll.find(x => x.id === $('miDg').value), ro = myRoster();
-      const f = { [MIF.content]: seg(c), [MIF.month]: m, [MIF.mgr]: [{ id: person.emp.id }], [MIF.cat]: mSelOpt(MIF.cat, mNewCat), [MIF.type]: mSelOpt(MIF.type, $('miT').value),
-        [MIF.group]: seg($('miG').value.trim()), [MIF.key]: $('miK').checked, [MIF.year]: mSelOpt(MIF.year, year) };
-      const dl = fromIso($('miD').value); if (dl) f[MIF.deadline] = dl;
-      if (ro?.mRater) f[MIF.rater] = [{ id: ro.mRater.id }];
-      if (g) { f[MIF.dgTitle] = seg(g.title); f[MIF.dgId] = seg(g.id); }
-      for (const k of Object.keys(f)) if (f[k] === null) delete f[k];
-      await miTbl.addRecords([{ fields: f }]);
-      toast('已添加', 'ok'); await loadMonthly(); renderMonth();
-    } catch (e) { add.disabled = false; toast('添加失败：' + permHint(e), 'err', 0); }
+      const f = formFields();
+      if (mEditId) {
+        if (f[MIF.deadline] === null) f[MIF.deadline] = null;
+        await mSet(miTbl, mEditId, f); toast('已保存修改', 'ok');
+      } else {
+        await ensureMR(m);
+        Object.assign(f, { [MIF.month]: m, [MIF.mgr]: [{ id: person.emp.id }], [MIF.year]: mSelOpt(MIF.year, year) });
+        for (const k of Object.keys(f)) if (f[k] === null) delete f[k];
+        await miTbl.addRecords([{ fields: f }]); toast('已添加', 'ok');
+      }
+      mForm = null; mEditId = null; await loadMonthly(); renderMonth();
+    } catch (e) { add.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
   };
   V.querySelectorAll('[data-mdone]').forEach(cb => cb.onchange = async () => {
     try { await mSet(miTbl, cb.dataset.mdone, { [MIF.done]: cb.checked }); miAll.find(i => i.id === cb.dataset.mdone).done = cb.checked; renderMonth(); }
