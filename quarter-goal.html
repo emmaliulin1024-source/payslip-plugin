@@ -157,6 +157,8 @@
   <div id="viewRev" style="display:none"></div>
   <div id="viewWeek" style="display:none"></div>
   <div id="viewWRate" style="display:none"></div>
+  <div id="viewMonth" style="display:none"></div>
+  <div id="viewMRate" style="display:none"></div>
   <div id="viewDept" style="display:none"></div>
   <div id="viewHr" style="display:none"></div>
 </div>
@@ -291,13 +293,15 @@ async function loadOptions(key) {
   } catch { /* 用备用选项 */ }
 }
 
+const stubTable = () => ({ __stub: true, async getRecords() { return { records: [], hasMore: false }; }, async getFieldMetaList() { return []; },
+  async addRecords() { throw new Error('没有这张表的权限'); }, async setRecords() { throw new Error('没有这张表的权限'); }, async setRecord() { throw new Error('没有这张表的权限'); } });
 /* ===== 启动 ===== */
 async function init() {
   try {
     bitable = window.__BITABLE_MOCK__ || (await import('https://esm.sh/@lark-base-open/js-sdk@0.3.5')).bitable;
     for (const k of Object.keys(T)) {
       try { tbl[k] = await bitable.base.getTableById(T[k]); }
-      catch (e) { throw new Error(`打不开「${{ KH: '绩效-年度考核表', DG: '01 绩效-部门年度目标', QG: '02 绩效-个人季度目标', CP: '03 绩效-季度目标完成情况' }[k]}」，可能是没有权限。请联系人力。`); }
+      catch (e) { tbl[k] = stubTable(); }   // 没有这张表的权限：当作空表（例如只做月度评价的公司领导）
     }
     await Promise.all([loadOptions('QG'), loadOptions('CP')]);
 
@@ -340,12 +344,15 @@ async function canReadHR() {
   catch { return false; }
 }
 /* 评价人名单里只读得到一行 → 那一行就是本人 */
+let rosterAll = null;
 async function rosterIdentity() {
   if (rosterMe !== undefined) return rosterMe;
-  rosterMe = null;
+  rosterMe = null; rosterAll = [];
   try {
-    const t = await bitable.base.getTableById('tbl8LgVYdT3mjx6v'), res = await t.getRecords({ pageSize: 50 });
-    const us = (res.records || []).map(r => users(r.fields['fldyWdryWf'])[0]).filter(Boolean);
+    const t = await bitable.base.getTableById('tbl8LgVYdT3mjx6v'), res = await t.getRecords({ pageSize: 500 });
+    rosterAll = (res.records || []).map(r => ({ id: r.recordId, name: text(r.fields['fldhMPhMBp']).trim(), user: users(r.fields['fldyWdryWf'])[0] || null,
+      depts: text(r.fields['fldrYI2bkf']).trim(), mRater: users(r.fields['fldDUFtNeS'])[0] || null }));
+    const us = rosterAll.map(r => r.user).filter(Boolean);
     if (us.length === 1) rosterMe = us[0];
   } catch { /* 读不到 */ }
   return rosterMe;
@@ -363,6 +370,7 @@ function adminNote() {
   const r = $('resetSelf'); if (r) r.onclick = ev => { ev.preventDefault(); store.set('qg-admin-self', null); window.__selfRow = null; pickPerson(window.__ids); };
 }
 async function pickPerson(ids) {
+  await rosterIdentity();
   khRows = window.__khAll.filter(r => r.year === year).sort((a, b) => (a.dept + a.name).localeCompare(b.dept + b.name, 'zh'));
   if (hrFlag === null) hrFlag = khRows.length > 1 ? await canReadHR() : false;
   const noRow = emp => { isAdmin = false; $('pickWrap').style.display = 'none'; $('adminNote').style.display = 'none';
@@ -383,6 +391,7 @@ async function pickPerson(ids) {
     // 下拉里除了总表里的人，还列出不在总表里的管理层（评价人 / 复核人），人力本人如果走月目标也在这里
     const have = new Set(khRows.map(r => r.emp?.id).filter(Boolean)), mg = new Map();
     for (const r of khRows) for (const u of [r.rater, r.reviewer]) if (u && u.id && !have.has(u.id)) mg.set(u.id, u);
+    for (const r of rosterAll || []) if (r.user && !have.has(r.user.id) && !mg.has(r.user.id)) mg.set(r.user.id, { id: r.user.id, name: r.user.name || r.name });
     window.__mgrs = [...mg.values()].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh'));
     const selfEmp = store.get('qg-admin-self');
     const self = me || (selfEmp && (khRows.find(r => r.emp && r.emp.id === selfEmp) || (mg.has(selfEmp) ? mgrPerson(mg.get(selfEmp)) : null))) || null;
@@ -458,7 +467,7 @@ async function reload() {
       reviewer: users(r.f[F.QG.reviewer])[0] || null, reviewComment: text(r.f[F.QG.reviewComment]).trim(), resultReview: text(r.f[F.QG.resultReview]),
     }));
     if (person.noRow) await resolveNoRow();
-    await Promise.all([loadMyDepts(), loadWeeks(), loadAtt(), rosterIdentity(), isAdmin ? loadDirectory() : null]);
+    await Promise.all([loadMyDepts(), loadWeeks(), loadAtt(), rosterIdentity(), loadMonthly(), isAdmin ? loadDirectory() : null]);
     if (person.noRow && myDepts.length) { const b = $('info').querySelector('b'); if (b) b.textContent = `你不在季度目标考核名单里（管理层按月目标考核）。这里处理下属的评价和复核，并填报 ${isAdmin ? '各部门（人力可代填）' : myDepts.join('、')} 的部门年度目标。`; }
     render();
   } catch (e) {
@@ -499,13 +508,21 @@ function render() {
   $('yrTag').textContent = year + ' 年度';
   const rl = revList(), vl = reviewList(), todo = pendAtt() + pendConfirm(rl).length + pendRate(rl).length + pendRvGoal(vl).length + pendRvRes(vl).length;
   const modes = person.noRow ? [] : [['my', '🙋 我的目标', 0]];
-  if (rl.length || vl.length || isAdmin || person.noRow || mySubs().length) modes.push(['rev', '📝 待我处理', todo]);
+  const ro = myRoster(), evalLike = !!(ro?.depts) || (person.noRow && !ro);   // 部门负责人；或身份不明的管理层（沿用原来的显示）
+  if (rl.length || vl.length || isAdmin || mySubs().length || (person.noRow && evalLike)) modes.push(['rev', '📝 待我处理', todo]);
   if (!person.noRow) modes.splice(1, 0, ['week', '📅 周目标', 0]);
-  if (isAdmin || rateWeeks().length || mySubs().length || rosterMe) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
+  if (isAdmin || rateWeeks().length || mySubs().length || (rosterMe && evalLike)) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
+  if (myRoster()?.mRater) modes.push(['month', '📆 月度述职', 0]);
+  if (mRateList().length) modes.push(['mrate', '📆 月度评分', mPend()]);
   if (myDepts.length) modes.push(['dept', '🏢 部门年度目标', 0]);
   if (isAdmin) modes.push(['hr', '🔒 人力管理', 0]);
   if (!firstRendered) { firstRendered = true; if (myDepts.length && !todo && (person.noRow || isAdmin === false)) mode = 'dept'; }   // 部门负责人没有待办时，先打开部门年度目标
   if (!modes.some(m => m[0] === mode)) mode = modes[0]?.[0] || 'my';
+  if (!modes.length) {   // 例如只做月度评价、但这个月的记录还没生成的公司领导
+    $('modeBar').style.display = 'none';
+    ['viewMy', 'viewRev', 'viewHr', 'viewDept', 'viewWeek', 'viewWRate', 'viewMonth'].forEach(v => $(v).style.display = 'none');
+    $('viewMRate').style.display = ''; renderMRate(); return;
+  }
   $('modeBar').style.display = modes.length > 1 || person.noRow ? '' : 'none';
   $('modeBar').innerHTML = modes.map(([k, n, c]) => `<button class="${k === mode ? 'on' : ''}" data-mode="${k}">${n}${c ? `<span class="badge">${c}</span>` : ''}</button>`).join('');
   $('modeBar').querySelectorAll('button').forEach(b => b.onclick = () => { mode = b.dataset.mode; render(); });
@@ -515,12 +532,16 @@ function render() {
   $('viewDept').style.display = mode === 'dept' ? '' : 'none';
   $('viewWeek').style.display = mode === 'week' ? '' : 'none';
   $('viewWRate').style.display = mode === 'wrate' ? '' : 'none';
+  $('viewMonth').style.display = mode === 'month' ? '' : 'none';
+  $('viewMRate').style.display = mode === 'mrate' ? '' : 'none';
   if (mode === 'my') { renderDG(); renderTabs(); renderQG(); renderDrafts(); $('myAtt').innerHTML = myAttHtml(); }
   if (mode === 'rev') renderRev();
   if (mode === 'hr') renderHr();
   if (mode === 'dept') renderDept();
   if (mode === 'week') renderWeek();
   if (mode === 'wrate') renderWRate();
+  if (mode === 'month') renderMonth();
+  if (mode === 'mrate') renderMRate();
 }
 
 function renderDG() {
@@ -1392,6 +1413,278 @@ function hrAttHtml() {
     ${miss.length ? `<table class="tbl"><tr><th>评价人</th><th>人数</th><th>还没评的人</th></tr>${Object.entries(by).map(([k, arr]) => `<tr><td>${esc(k)}</td><td>${arr.length}</td><td>${esc(arr.join('、'))}</td></tr>`).join('')}</table>` : '<div class="empty">全部评完了 👍</div>'}</div>`;
 }
 
+/* ===== 管理层月度述职 ===== */
+const MT = { MR: 'tblqDRdwMFSxm9L9', MI: 'tbl7vWCpWzyrfQBM' };
+const MRF = { title: 'fldkYUs0ri', year: 'fld1TlKkvI', month: 'fldlpTAKqE', name: 'fldguWyIKk', mgr: 'fldRUVSyg1', rater: 'fld7rYwGQ3', dept: 'flduCdZJ2A',
+  bizReview: 'fldAivZ8LL', mgmtReview: 'flduM0yUTO', improve: 'fldSnLhGRf', submitted: 'fldxAFdLYl', submitAt: 'fldKgqth5z', skip: 'fldwlYHsRA',
+  quality: 'fldeBuFmkf', adjQty: 'fldtORN4L4', adjReason: 'fldt7S1uWg', fbPos: 'fldBwTHht2', fbFix: 'fldsq9xjlq', fbSkill: 'fld0l3f81j', cut: 'fldcoa2eos',
+  nextOk: 'fld6zwaBmp', nextPlan: 'flddm2MJnd', planN: 'fldYm20vKz', doneN: 'fldjEYTLdE', sug: 'fldy6t9kD5', qty: 'fldHM4Dv9U', score: 'fldbEyoknI', ratedAt: 'fldCTtN02G' };
+const MIF = { content: 'fldIogP4fq', year: 'fldlkEDvwB', month: 'fldUskYw8A', mgr: 'fldUXmIK9f', rater: 'fldab550Cj', cat: 'fldfDbB8hy', group: 'fldQIi2TNe',
+  key: 'fldgt2yw7L', type: 'fldpFaSRRe', deadline: 'fldziFOpWh', done: 'fldk1sJHiu', note: 'fldd2X7b2y', dgTitle: 'fldowrV5zv', dgId: 'fldWpCTZBV' };
+const M_OPT = {
+  [MRF.year]: { 2027: 'optC4bXmV3', 2028: 'optOCIPIGR', 2029: 'opt6fcj1qo', 2030: 'optmeCZmpu', 2031: 'optSBDhMNy', 2032: 'opt798ryA5' },
+  [MRF.nextOk]: { 合理: 'optf26s0nA', 需调整: 'opt1kiy7Uk' },
+  [MIF.year]: { 2027: 'optp3clLaZ', 2028: 'optpo18Eqh', 2029: 'opt1YGbX2Y', 2030: 'opto4jFsl6', 2031: 'optHsrFhLf', 2032: 'opt4j2Hq5Q' },
+  [MIF.cat]: { 业务目标: 'optZRZ6mg8', 关系维护: 'opt4Q15PPX', 管理目标: 'optRVZWIZR' },
+  [MIF.type]: { 计划内: 'optyZDNKu4', 月中新增: 'optbNVPdct' },
+};
+const M_CATS = ['业务目标', '关系维护', '管理目标'];
+const M_REVIEW = [['bizReview', '业务目标完成情况复盘（KISS）', '保持 / 改进 / 停止 / 开始'], ['mgmtReview', '管理目标完成情况复盘（KISS）', '保持 / 改进 / 停止 / 开始'], ['improve', '优化体系、管理提升工作', '没有可写「无」']];
+const M_FB = [['fbPos', '正面反馈'], ['fbFix', '修正性反馈'], ['fbSkill', '技能反馈']];
+let mrTbl = null, miTbl = null, mrAll = [], miAll = [], mSel = null, mrOpen = null, mrFilter = 'todo', hrMonth = null, mNewCat = '业务目标';
+
+const mSelOpt = (fid, name) => { const id = M_OPT[fid]?.[name]; return id ? { id, text: String(name) } : null; };
+const mEnd = (y, m) => new Date(+y, m, 0).getTime();            // 当月最后一天
+const mStart = (y, m) => new Date(+y, m - 1, 1).getTime();
+const nowYM = () => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() }; };
+function curMonthOf(y) { const n = nowYM(); return +y === n.y ? n.m : (+y < n.y ? 12 : 0); }
+const maxMonthOf = y => Math.min(12, Math.max(1, curMonthOf(y) + 1));
+const myRoster = () => person?.emp ? (rosterAll || []).find(r => r.user && r.user.id === person.emp.id) : ((rosterAll || []).length === 1 ? rosterAll[0] : null);
+
+async function loadMonthly() {
+  mrAll = []; miAll = [];
+  try { if (!mrTbl) mrTbl = await bitable.base.getTableById(MT.MR); } catch { mrTbl = null; }
+  try { if (!miTbl) miTbl = await bitable.base.getTableById(MT.MI); } catch { miTbl = null; }
+  const readAll = async t => { const out = []; let pageToken; do { const res = await t.getRecords({ pageSize: 5000, pageToken }); out.push(...(res.records || [])); pageToken = res.hasMore ? res.pageToken : undefined; } while (pageToken); return out; };
+  if (mrTbl) try {
+    for (const r of await readAll(mrTbl)) { const f = r.fields || {};
+      mrAll.push({ id: r.recordId, year: text(f[MRF.year]), month: num(f[MRF.month]), name: text(f[MRF.name]).trim(), mgr: users(f[MRF.mgr])[0] || null, rater: users(f[MRF.rater])[0] || null,
+        dept: text(f[MRF.dept]), bizReview: text(f[MRF.bizReview]), mgmtReview: text(f[MRF.mgmtReview]), improve: text(f[MRF.improve]), submitted: !!f[MRF.submitted], submitAt: num(f[MRF.submitAt]),
+        skip: !!f[MRF.skip], quality: num(f[MRF.quality]), adjQty: num(f[MRF.adjQty]), adjReason: text(f[MRF.adjReason]), fbPos: text(f[MRF.fbPos]), fbFix: text(f[MRF.fbFix]), fbSkill: text(f[MRF.fbSkill]),
+        cut: text(f[MRF.cut]), nextOk: text(f[MRF.nextOk]), nextPlan: text(f[MRF.nextPlan]), score: num(f[MRF.score]), qty: num(f[MRF.qty]), ratedAt: num(f[MRF.ratedAt]) }); }
+  } catch { mrAll = []; }
+  if (miTbl) try {
+    for (const r of await readAll(miTbl)) { const f = r.fields || {};
+      miAll.push({ id: r.recordId, year: text(f[MIF.year]), month: num(f[MIF.month]), mgr: users(f[MIF.mgr])[0] || null, content: text(f[MIF.content]).trim(), cat: text(f[MIF.cat]) || '业务目标',
+        group: text(f[MIF.group]).trim(), key: !!f[MIF.key], type: text(f[MIF.type]) || '计划内', deadline: num(f[MIF.deadline]), done: !!f[MIF.done], note: text(f[MIF.note]), dgTitle: text(f[MIF.dgTitle]), dgId: text(f[MIF.dgId]) }); }
+  } catch { miAll = []; }
+}
+const mrRated = r => !!r.ratedAt;
+const itemsOf = (mgrId, y, m) => miAll.filter(i => i.mgr && i.mgr.id === mgrId && i.year === String(y) && i.month === m);
+function mCalc(items) {
+  const plan = items.filter(i => i.type === '计划内'), planN = plan.length;
+  const doneN = plan.filter(i => i.done).length + items.filter(i => i.type === '月中新增' && i.done).length, rate = planN ? doneN / planN : 0;
+  const sug = !planN ? 0 : rate < 0.5 ? 1 : rate <= 0.7 ? 2 : rate <= 0.9 ? 3 : rate <= 1 ? 4 : 5;
+  return { planN, doneN, rate, sug };
+}
+const mrOverdue = r => !mrRated(r) && Date.now() > new Date(+r.year, r.month, 7, 23, 59).getTime();      // 次月 7 日后
+const mrDue = r => !mrRated(r) && (r.submitted || Date.now() > new Date(+r.year, r.month, 3, 23, 59).getTime()); // 已提交或过了次月 3 日
+const myMR = m => person?.emp && mrAll.find(r => r.mgr && r.mgr.id === person.emp.id && r.year === year && r.month === m);
+const mRateList = () => person?.emp ? mrAll.filter(r => r.year === year && r.rater && r.rater.id === person.emp.id) : [];
+const mPend = () => mRateList().filter(mrDue).length;
+
+async function ensureMR(m) {
+  let r = myMR(m); if (r) return r;
+  const ro = myRoster();
+  const f = { [MRF.title]: seg(`${person.name || person.emp.name} ${year} 年 ${m} 月`), [MRF.month]: m, [MRF.name]: seg(person.name || person.emp.name), [MRF.mgr]: [{ id: person.emp.id }], [MRF.dept]: seg(ro?.depts || person.dept || '') };
+  const y = mSelOpt(MRF.year, year); if (y) f[MRF.year] = y;
+  if (ro?.mRater) f[MRF.rater] = [{ id: ro.mRater.id }];
+  await mrTbl.addRecords([{ fields: f }]);
+  await loadMonthly(); r = myMR(m);
+  if (!r) throw new Error('建月度记录后没有读到，请刷新再试');
+  return r;
+}
+async function mSet(t, id, fields) { if (typeof t.setRecords === 'function') await t.setRecords([{ recordId: id, fields }]); else await t.setRecord(id, { fields }); }
+
+function mItemHtml(it, editable, started) {
+  return `<div class="goal ${it.done ? 's-green' : 'g-blue'}"><div class="row" style="align-items:flex-start">
+      <label style="margin-top:2px"><input type="checkbox" data-mdone="${it.id}" ${it.done ? 'checked' : ''} ${editable && started ? '' : 'disabled'}></label>
+      <div style="flex:1"><div class="t">${it.type === '月中新增' ? '<span class="tag tg-blue">新增</span>' : ''}${it.key ? '<span class="tag tg-orange">重点</span>' : ''}${it.group ? `<span class="tag tg-grey">${esc(it.group)}</span>` : ''}${esc(it.content)}</div>
+        <div class="m">${it.deadline ? '截止 ' + esc(fmtDate(it.deadline)) : ''}${it.dgTitle ? `${it.deadline ? '　' : ''}部门目标：${esc(it.dgTitle)}` : ''}</div>
+        ${!it.done && started ? (editable ? `<input type="text" data-mnote="${it.id}" value="${esc(it.note)}" placeholder="未完成时写一下进展" style="margin-top:6px;width:100%">` : (it.note ? `<div class="hint">未完成说明：${esc(it.note)}</div>` : '')) : ''}</div>
+      ${editable ? `<button class="link del" data-mdel="${it.id}">删除</button>` : ''}</div></div>`;
+}
+function mGrouped(items, fn) {
+  return M_CATS.map(c => { const arr = items.filter(i => i.cat === c).sort((a, b) => a.group.localeCompare(b.group, 'zh')); return arr.length ? `<div class="grp">${c}（${arr.length}）</div>${arr.map(fn).join('')}` : ''; }).join('');
+}
+
+/* ---- 主管：📆 月度述职 ---- */
+function renderMonth() {
+  const V = $('viewMonth');
+  if (!mrTbl || !miTbl) { V.innerHTML = '<div class="card"><div class="empty">打不开月度述职的表，可能是还没有开权限，请联系人力。</div></div>'; return; }
+  const maxM = maxMonthOf(year), cur = curMonthOf(year);
+  if (mSel === null || mSel > maxM) mSel = Math.max(1, Math.min(cur || 1, maxM));
+  const m = mSel, r = myMR(m), items = person?.emp ? itemsOf(person.emp.id, year, m) : [], st = mCalc(items);
+  const locked = r && mrRated(r), started = Date.now() >= mStart(year, m), rater = myRoster()?.mRater;
+  const dgOpts = dgAll.filter(g => g.year === year && g.status !== '已取消').sort((a, b) => a.dept.localeCompare(b.dept, 'zh'));
+  const opts = []; for (let i = maxM; i >= 1; i--) opts.push(i);
+  const status = !r ? '未开始' : locked ? (r.skip ? '本月不计' : `已评分 ${r.score?.toFixed(2) ?? ''}`) : r.submitted ? '已提交，等待评价' : '未提交';
+  let h = `<div class="card"><div class="row"><label>月份</label><select id="mSel">${opts.map(i => `<option value="${i}" ${i === m ? 'selected' : ''}>${year} 年 ${i} 月${i === cur ? ' · 本月' : i === cur + 1 ? ' · 下月' : i === cur - 1 ? ' · 上月' : ''}</option>`).join('')}</select>
+      <span class="tag ${locked ? 'tg-green' : r?.submitted ? 'tg-blue' : 'tg-grey'}">${status}</span></div>
+    <div class="hint" style="margin-top:6px">每月 3 日前：填好本月目标，并完成上个月的勾选、复盘和提交。下月目标请切换到下个月填写，${esc(rater?.name || '评价人')}打分时会一起看到。评分后这个月就不能再改了。</div>
+    ${!rater ? '<div class="cmt">人力还没有给你设置月度评价人，请联系人力。</div>' : ''}</div>`;
+  if (locked) {
+    h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#34c724"></span>⭐ ${esc(r.rater?.name || '')} 的评价</div>
+      ${r.skip ? '<div class="empty">本月不计。</div>' : `<div class="stat"><div class="st-g"><b>${(r.score ?? 0).toFixed(2)}</b><small>月分</small></div><div class="st-o"><b>${r.qty ?? '—'}</b><small>数量分</small></div><div class="st-p"><b>${r.quality ?? '—'}</b><small>质量分</small></div><div class="st-r"><b>${Math.round(st.rate * 100)}%</b><small>完成率</small></div></div>`}
+      ${r.adjQty !== null && r.adjReason ? `<div class="hint">数量分调整原因：${esc(r.adjReason)}</div>` : ''}
+      <div class="done">${M_FB.map(([k, l]) => r[k] ? `<b>${l}：</b>${esc(r[k])}<br>` : '').join('')}${r.cut ? `<b>目标删减意见：</b>${esc(r.cut)}<br>` : ''}${r.nextOk ? `<b>下月目标：</b>${esc(r.nextOk)}${r.nextPlan ? '，' + esc(r.nextPlan) : ''}` : ''}</div></div>`;
+  }
+  h += `<div class="card"><div class="sec-title"><span class="bar"></span>📋 ${m} 月目标清单 <span class="cnt">${items.length}</span>
+      <span class="hint" style="margin-left:auto">计划 ${st.planN} · 完成 ${st.doneN} · 完成率 ${Math.round(st.rate * 100)}%</span></div>
+    ${items.length ? mGrouped(items, it => mItemHtml(it, !locked, started)) : '<div class="empty">还没有目标</div>'}`;
+  if (!locked) {
+    const lateAdd = Date.now() >= new Date(+year, m - 1, 4).getTime();
+    h += `<div class="draft" style="margin-top:10px"><div class="row">${M_CATS.map(c => `<label><input type="radio" name="mcat" value="${c}" ${mNewCat === c ? 'checked' : ''}> ${c}</label>`).join('')}</div>
+      <div class="f"><small>目标内容 *</small><input type="text" id="miC" placeholder="写清数量、标准和完成时间"></div>
+      <div class="row"><div class="f"><small>分组（可选）</small><input type="text" id="miG" placeholder="如：招聘、人才培养" style="width:150px"></div>
+        <div class="f"><small>截止时间</small><input type="date" id="miD" value="${isoDate(mEnd(year, m))}"></div>
+        <div class="f"><small>类型</small><select id="miT"><option ${lateAdd ? '' : 'selected'}>计划内</option><option ${lateAdd ? 'selected' : ''}>月中新增</option></select></div>
+        <label style="margin-top:18px"><input type="checkbox" id="miK"> 重点</label></div>
+      <div class="f"><small>对应部门年度目标（可选）</small><select id="miDg"><option value="">不关联</option>${dgOpts.map(g => `<option value="${g.id}">${esc(g.dept)} · ${esc(g.title)}</option>`).join('')}</select></div>
+      <div class="actions"><button class="btn pri" id="miAdd">添加</button></div></div>`;
+  }
+  h += '</div>';
+  if (started || r) {
+    h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#ff8800"></span>📝 ${m} 月复盘</div>
+      <div class="stat"><div class="st-o"><b>${st.planN}</b><small>计划条数</small></div><div class="st-g"><b>${st.doneN}</b><small>完成条数</small></div>
+      <div class="st-p"><b>${Math.round(st.rate * 100)}%</b><small>完成率</small></div><div class="st-r"><b>${st.sug || '—'}</b><small>建议数量分</small></div></div>
+      ${M_REVIEW.map(([k, l, ph]) => `<div class="f" style="margin-top:10px"><small>${l}</small>${locked ? `<div class="m">${esc(r?.[k] || '—')}</div>` : `<textarea data-mrev="${k}" placeholder="${ph}">${esc(r?.[k] || '')}</textarea>`}</div>`).join('')}
+      ${locked ? '' : `<div class="actions"><button class="btn" id="mSave">保存</button><button class="btn pri" id="mSubmit">${r?.submitted ? '重新提交' : '提交述职'}</button></div>`}</div>`;
+  }
+  V.innerHTML = h;
+  $('mSel').onchange = () => { mSel = +$('mSel').value; renderMonth(); };
+  V.querySelectorAll('input[name=mcat]').forEach(x => x.onchange = () => { mNewCat = x.value; });
+  const add = $('miAdd'); if (add) add.onclick = async () => {
+    const c = $('miC').value.trim(); if (!c) { toast('请填写目标内容', 'err'); return; }
+    add.disabled = true;
+    try {
+      await ensureMR(m);
+      const g = dgAll.find(x => x.id === $('miDg').value), ro = myRoster();
+      const f = { [MIF.content]: seg(c), [MIF.month]: m, [MIF.mgr]: [{ id: person.emp.id }], [MIF.cat]: mSelOpt(MIF.cat, mNewCat), [MIF.type]: mSelOpt(MIF.type, $('miT').value),
+        [MIF.group]: seg($('miG').value.trim()), [MIF.key]: $('miK').checked, [MIF.year]: mSelOpt(MIF.year, year) };
+      const dl = fromIso($('miD').value); if (dl) f[MIF.deadline] = dl;
+      if (ro?.mRater) f[MIF.rater] = [{ id: ro.mRater.id }];
+      if (g) { f[MIF.dgTitle] = seg(g.title); f[MIF.dgId] = seg(g.id); }
+      for (const k of Object.keys(f)) if (f[k] === null) delete f[k];
+      await miTbl.addRecords([{ fields: f }]);
+      toast('已添加', 'ok'); await loadMonthly(); renderMonth();
+    } catch (e) { add.disabled = false; toast('添加失败：' + permHint(e), 'err', 0); }
+  };
+  V.querySelectorAll('[data-mdone]').forEach(cb => cb.onchange = async () => {
+    try { await mSet(miTbl, cb.dataset.mdone, { [MIF.done]: cb.checked }); miAll.find(i => i.id === cb.dataset.mdone).done = cb.checked; renderMonth(); }
+    catch (e) { toast('保存失败：' + permHint(e), 'err', 0); }
+  });
+  V.querySelectorAll('[data-mnote]').forEach(inp => inp.onchange = async () => {
+    try { await mSet(miTbl, inp.dataset.mnote, { [MIF.note]: seg(inp.value.trim()) }); miAll.find(i => i.id === inp.dataset.mnote).note = inp.value.trim(); toast('已保存', 'ok', 1500); }
+    catch (e) { toast('保存失败：' + permHint(e), 'err', 0); }
+  });
+  V.querySelectorAll('[data-mdel]').forEach(b => b.onclick = () => armThen(b, '确认删除？', async () => {
+    try { if (typeof miTbl.deleteRecord === 'function') await miTbl.deleteRecord(b.dataset.mdel); else await miTbl.deleteRecords([b.dataset.mdel]); toast('已删除', 'ok'); await loadMonthly(); renderMonth(); }
+    catch (e) { toast('删除失败：' + permHint(e), 'err', 0); }
+  }));
+  const saveRev = async (submit, btn) => {
+    btn.disabled = true;
+    try {
+      const rr = await ensureMR(m), f = {};
+      V.querySelectorAll('[data-mrev]').forEach(t => f[MRF[t.dataset.mrev]] = seg(t.value.trim()));
+      if (submit) { f[MRF.submitted] = true; f[MRF.submitAt] = Date.now(); }
+      await mSet(mrTbl, rr.id, f); toast(submit ? '已提交述职' : '已保存', 'ok'); await loadMonthly(); renderMonth();
+    } catch (e) { btn.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
+  };
+  const sv = $('mSave'); if (sv) sv.onclick = () => saveRev(false, sv);
+  const sb = $('mSubmit'); if (sb) sb.onclick = () => {
+    if (!items.length) { toast('这个月还没有目标，不能提交', 'err'); return; }
+    armThen(sb, '确认提交？再点一次', () => saveRev(true, sb));
+  };
+}
+
+/* ---- 领导：📆 月度评分 ---- */
+function renderMRate() {
+  const V = $('viewMRate'), all = mRateList();
+  const todo = all.filter(mrDue).sort((a, b) => a.month - b.month || a.name.localeCompare(b.name, 'zh')), done = all.filter(mrRated).sort((a, b) => b.month - a.month);
+  const late = todo.filter(mrOverdue), list = mrFilter === 'todo' ? todo : done;
+  let h = `<div class="card"><div class="chips"><button class="${mrFilter === 'todo' ? 'on' : ''}" data-mrf="todo">待打分 (${todo.length})</button><button class="${mrFilter === 'done' ? 'on' : ''}" data-mrf="done">已打分 (${done.length})</button></div>
+    ${late.length ? `<div class="cmt">有 ${late.length} 条已过次月 7 日还没打分，请尽快补评。</div>` : ''}
+    <div class="hint">主管每月 3 日前提交上月述职，请在次月 7 日前打分。打分时也请看一下他下个月的目标是否合理。</div></div>`;
+  if (!list.length) h += `<div class="card"><div class="empty">${!all.length ? '还没有要你评价的月度述职。人力生成本月记录、或主管开始填写后会出现在这里。' : mrFilter === 'todo' ? '没有待打分的述职 👍' : '还没有打过分'}</div></div>`;
+  for (const r of list) {
+    const open = mrOpen === r.id;
+    h += `<div class="card"><div class="person-hd"><span><span class="av">${esc(r.name.slice(-2))}</span>${esc(r.name)}　<span class="tag tg-grey">${r.month} 月</span>${r.submitted ? '' : '<span class="tag tg-orange">未提交</span>'}${mrOverdue(r) ? '<span class="tag tg-red">超期未评</span>' : ''}${mrRated(r) ? `<span class="tag tg-green">${r.skip ? '本月不计' : '月分 ' + (r.score ?? 0).toFixed(2)}</span>` : ''}</span>
+      <button class="link" data-mropen="${r.id}">${open ? '收起' : mrRated(r) ? '查看/修改' : '打分'}</button></div>${open ? mRateCard(r) : ''}</div>`;
+  }
+  V.innerHTML = h;
+  V.querySelectorAll('[data-mrf]').forEach(b => b.onclick = () => { mrFilter = b.dataset.mrf; mrOpen = null; renderMRate(); });
+  V.querySelectorAll('[data-mropen]').forEach(b => b.onclick = () => { mrOpen = mrOpen === b.dataset.mropen ? null : b.dataset.mropen; renderMRate(); });
+  V.querySelectorAll('[data-mq]').forEach(b => b.onclick = () => { V.querySelectorAll('[data-mq]').forEach(x => x.classList.toggle('on', x === b)); $('mrQ').value = b.dataset.mq; });
+  const go = $('mrGo'); if (go) go.onclick = () => submitMRate(go.dataset.id, go);
+}
+function mRateCard(r) {
+  const items = itemsOf(r.mgr?.id, r.year, r.month), st = mCalc(items), next = itemsOf(r.mgr?.id, r.year, r.month + 1).filter(i => i.type === '计划内');
+  const li = it => `<div class="m" style="margin:3px 0">${it.done ? '✅' : '⬜'} ${it.type === '月中新增' ? '<span class="tag tg-blue">新增</span>' : ''}${it.key ? '<span class="tag tg-orange">重点</span>' : ''}${esc(it.content)}${!it.done && it.note ? `<span class="hint">（${esc(it.note)}）</span>` : ''}</div>`;
+  const qv = r.quality ?? '';
+  return `<div class="stat" style="margin-top:8px"><div class="st-o"><b>${st.planN}</b><small>计划条数</small></div><div class="st-g"><b>${st.doneN}</b><small>完成条数（含新增）</small></div>
+      <div class="st-p"><b>${Math.round(st.rate * 100)}%</b><small>完成率</small></div><div class="st-r"><b>${st.sug || '—'}</b><small>建议数量分</small></div></div>
+    ${items.length ? mGrouped(items, li) : '<div class="hint">这个月没有目标</div>'}
+    ${M_REVIEW.some(([k]) => r[k]) ? `<div class="done">${M_REVIEW.filter(([k]) => r[k]).map(([k, l]) => `<b>${l}：</b>${esc(r[k])}`).join('<br>')}</div>` : '<div class="hint" style="margin-top:6px">主管还没有写复盘。</div>'}
+    <div class="grp">下月目标清单（${next.length} 条）</div>${next.length ? next.map(li).join('') : '<div class="hint">下月目标还没填</div>'}
+    <div class="draft" style="margin-top:10px">
+      <label><input type="checkbox" id="mrSkip" ${r.skip ? 'checked' : ''}> 整月休假，本月不计</label>
+      <input type="hidden" id="mrSug" value="${st.sug}"><input type="hidden" id="mrPlan" value="${st.planN}"><input type="hidden" id="mrDone" value="${st.doneN}">
+      <div class="f"><small>质量分 *（1 严重不合格 · 2 问题较多 · 3 基本达标 · 4 质量较高 · 5 质量卓越）</small>
+        <div class="chips" style="margin:0">${[1, 2, 3, 4, 5].map(i => `<button class="${+qv === i ? 'on' : ''}" data-mq="${i}">${i} 分</button>`).join('')}</div><input type="hidden" id="mrQ" value="${qv}"></div>
+      <div class="row"><div class="f"><small>数量分（默认 ${st.sug || '—'}，需要调整才填）</small><input type="number" id="mrAdj" min="1" max="5" value="${r.adjQty ?? ''}" style="width:110px"></div>
+        <div class="f" style="flex:1"><small>调整原因（改了数量分必填）</small><input type="text" id="mrAdjR" value="${esc(r.adjReason)}"></div></div>
+      ${M_FB.map(([k, l]) => `<div class="f"><small>${l}</small><textarea data-mfb="${k}" style="min-height:44px">${esc(r[k])}</textarea></div>`).join('')}
+      <div class="f"><small>目标删减意见</small><input type="text" id="mrCut" value="${esc(r.cut)}"></div>
+      <div class="row"><div class="f"><small>下月目标是否合理</small><select id="mrNx">${optList(['合理', '需调整'], r.nextOk)}</select></div>
+        <div class="f" style="flex:1"><small>下月目标调整方案</small><input type="text" id="mrNxP" value="${esc(r.nextPlan)}"></div></div>
+      <div class="actions"><button class="btn pri" id="mrGo" data-id="${r.id}">${mrRated(r) ? '保存修改' : '提交打分'}</button></div></div>`;
+}
+async function submitMRate(id, btn) {
+  const skip = $('mrSkip').checked, q = +$('mrQ').value || 0, sug = +$('mrSug').value || 0;
+  const adjRaw = $('mrAdj').value.trim(), adj = adjRaw === '' ? null : +adjRaw, qty = adj ?? sug, reason = $('mrAdjR').value.trim();
+  const fb = {}; document.querySelectorAll('[data-mfb]').forEach(t => fb[t.dataset.mfb] = t.value.trim());
+  if (!skip) {
+    if (!q) { toast('请选择质量分', 'err'); return; }
+    if (adj !== null && (!Number.isInteger(adj) || adj < 1 || adj > 5)) { toast('数量分须是 1–5 的整数', 'err'); return; }
+    if (!qty) { toast('这个月没有计划内目标，请直接填数量分', 'err'); return; }
+    if (adj !== null && adj !== sug && !reason) { toast('改了数量分，请写调整原因', 'err'); return; }
+    if ((q < 3 || qty < 3) && !fb.fbPos && !fb.fbFix && !fb.fbSkill) { toast('有低于 3 分的项，三项反馈至少填一项', 'err'); return; }
+  }
+  const f = { [MRF.skip]: skip, [MRF.quality]: skip ? null : q, [MRF.adjQty]: adj, [MRF.adjReason]: seg(reason), [MRF.cut]: seg($('mrCut').value.trim()), [MRF.nextPlan]: seg($('mrNxP').value.trim()),
+    [MRF.nextOk]: $('mrNx').value ? mSelOpt(MRF.nextOk, $('mrNx').value) : null, [MRF.planN]: +$('mrPlan').value, [MRF.doneN]: +$('mrDone').value, [MRF.sug]: sug,
+    [MRF.qty]: skip ? null : qty, [MRF.score]: skip ? null : Math.round((qty + q) / 2 * 100) / 100, [MRF.ratedAt]: Date.now() };
+  for (const [k] of M_FB) f[MRF[k]] = seg(fb[k]);
+  btn.disabled = true;
+  try { await mSet(mrTbl, id, f); toast(skip ? '已标记本月不计' : `已打分：月分 ${((qty + q) / 2).toFixed(2)}`, 'ok'); mrOpen = null; await loadMonthly(); render(); }
+  catch (e) { btn.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
+}
+
+/* ---- 人力：月度述职监控 ---- */
+function hrMonthHtml() {
+  if (!mrTbl) return '';
+  const ppl = (rosterAll || []).filter(r => r.mRater && r.user);
+  if (!ppl.length) return '';
+  const maxM = maxMonthOf(year); if (hrMonth === null || hrMonth > maxM) hrMonth = Math.max(1, Math.min(curMonthOf(year) || 1, maxM));
+  const recOf = p => mrAll.find(r => r.year === year && r.month === hrMonth && r.mgr && r.mgr.id === p.user.id);
+  const missing = ppl.filter(p => !recOf(p)), unsub = ppl.filter(p => !recOf(p)?.submitted), unrated = ppl.filter(p => recOf(p) && !mrRated(recOf(p)));
+  const late = mrAll.filter(r => r.year === year && mrOverdue(r));
+  const by = {}; for (const r of late) { const k = r.rater?.name || '未设置'; (by[k] = by[k] || []).push(`${r.name} ${r.month}月`); }
+  const opts = []; for (let i = maxM; i >= 1; i--) opts.push(i);
+  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#7f3bf5"></span>📆 管理层月度述职（${ppl.length} 人）</div>
+    <div class="row"><label>月份</label><select id="hrMon">${opts.map(i => `<option value="${i}" ${i === hrMonth ? 'selected' : ''}>${year} 年 ${i} 月</option>`).join('')}</select></div>
+    <div class="stat" style="margin-top:10px"><div class="st-o"><b>${missing.length}</b><small>还没有记录</small></div><div class="st-r"><b>${unsub.length}</b><small>未提交</small></div><div class="st-p"><b>${unrated.length}</b><small>待评分</small></div><div class="st-g"><b>${late.length}</b><small>超期未评（全年）</small></div></div>
+    <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="btnGenMon" ${missing.length ? '' : 'disabled'}>生成 ${hrMonth} 月记录（${missing.length} 人）</button></div>
+    <div class="hint">建议每月 1 日点一次，评价人就能在「📆 月度评分」里看到全部要评的人。月度评价关系在「参数配置-评价人名单」的「月度评价人」列维护。</div>
+    ${unsub.length ? `<div class="grp">${hrMonth} 月未提交（${unsub.length}）</div><div class="m">${unsub.map(p => esc(p.name)).join('、')}</div>` : ''}
+    ${late.length ? `<div class="grp">超期未评（按评价人）</div><table class="tbl"><tr><th>评价人</th><th>条数</th><th>明细</th></tr>${Object.entries(by).map(([k, a]) => `<tr><td>${esc(k)}</td><td>${a.length}</td><td>${esc(a.join('、'))}</td></tr>`).join('')}</table>` : ''}</div>`;
+}
+function bindHrMonth() {
+  const s = $('hrMon'); if (!s) return;
+  s.onchange = () => { hrMonth = +s.value; renderHr(); };
+  const g = $('btnGenMon'); if (g) g.onclick = () => armThen(g, '确认生成？再点一次', async () => {
+    g.disabled = true;
+    try {
+      const ppl = (rosterAll || []).filter(r => r.mRater && r.user && !mrAll.some(x => x.year === year && x.month === hrMonth && x.mgr && x.mgr.id === r.user.id));
+      const y = mSelOpt(MRF.year, year);
+      const recs = ppl.map(p => ({ fields: Object.fromEntries(Object.entries({ [MRF.title]: seg(`${p.name} ${year} 年 ${hrMonth} 月`), [MRF.year]: y, [MRF.month]: hrMonth, [MRF.name]: seg(p.name),
+        [MRF.mgr]: [{ id: p.user.id }], [MRF.rater]: [{ id: p.mRater.id }], [MRF.dept]: seg(p.depts || '') }).filter(([, v]) => v !== null)) }));
+      for (let i = 0; i < recs.length; i += 100) await mrTbl.addRecords(recs.slice(i, i + 100));
+      toast(`已生成 ${recs.length} 条 ${hrMonth} 月记录`, 'ok'); await loadMonthly(); renderHr();
+    } catch (e) { g.disabled = false; toast('生成失败：' + permHint(e), 'err', 0); }
+  });
+}
+
 /* ===== 部门年度目标（部门负责人） ===== */
 const DEPT_ALL = ['卢恩项目部', '萨卡项目部', '房建项目部', '机场道路桥梁项目部', '运营部', '电力', '人力资源部', '综合管理部', '财务管理部', '市场部合同组', '市场部销售组'];
 const ENTRY_OF = d => ['人力资源部', '综合管理部', '财务管理部'].includes(d) ? 'functional' : ['市场部合同组', '市场部销售组'].includes(d) ? 'market' : 'project';
@@ -1788,6 +2081,8 @@ function hoPeople() {
   for (const r of qgAll) if (r.year === year) { add(r.rater); add(r.reviewer); }
   for (const w of wsAll) if (w.year === year) add(w.rater);
   for (const a of atAll) if (a.year === year) add(a.rater);
+  for (const r of rosterAll || []) { add(r.mRater); add(r.user); }
+  for (const r of mrAll) if (r.year === year) add(r.rater);
   return [...m.values()].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh'));
 }
 /* 把 A 的名字在里程碑「节点 — 日期 — 责任人」的责任人部分换成 B */
@@ -1817,6 +2112,10 @@ function hoItems() {
     if (r.rater?.id === A.id) items.push({ key: 'qgr:' + r.id, grp: 'flow', label: `${r.name} ${r.q}：${r.content}`, sub: '季度目标 · 评价人', kind: 'qgRater', r });
     if (r.reviewer?.id === A.id) items.push({ key: 'qgv:' + r.id, grp: 'flow', label: `${r.name} ${r.q}：${r.content}`, sub: '季度目标 · 复核人', kind: 'qgReviewer', r });
   }
+  for (const r of (rosterAll || []).filter(r => r.mRater?.id === A.id))
+    items.push({ key: 'ro:' + r.id, grp: 'rel', label: r.name, sub: '月度评价人（评价人名单）', kind: 'roster', r });
+  for (const r of mrAll.filter(r => r.year === year && !mrRated(r) && r.rater?.id === A.id))
+    items.push({ key: 'mr:' + r.id, grp: 'flow', label: `${r.name} ${r.month} 月`, sub: '月度述职 · 未评分', kind: 'mr', r });
   for (const w of wsAll.filter(w => w.year === year && !scored(w) && w.rater?.id === A.id))
     items.push({ key: 'ws:' + w.id, grp: 'flow', label: `${w.name} W${pad(w.seq || 0)}`, sub: '周记录 · 未打分', kind: 'ws', w });
   for (const a of atAll.filter(a => a.year === year && !a.done && a.rater?.id === A.id))
@@ -1856,7 +2155,7 @@ function bindHo(V) {
     if (A.id === B.id) { toast('交出和接手是同一个人', 'err'); return; }
     const sel = hoItems().filter(i => !hoOff.has(i.key));
     const swap = list => { const out = list.filter(u => u.id !== A.id).map(u => ({ id: u.id })); if (!out.some(u => u.id === B.id)) out.push({ id: B.id }); return out; };
-    const dg = new Map(), kh = [], qg = [], ws = [], wi = [], at = [];
+    const dg = new Map(), kh = [], qg = [], ws = [], wi = [], at = [], ro = [], mr = [], mi = [];
     for (const i of sel) {
       if (i.kind.startsWith('dg')) {
         const f = dg.get(i.g.id) || {};
@@ -1871,6 +2170,9 @@ function bindHo(V) {
       if (i.kind === 'qgReviewer') qg.push({ recordId: i.r.id, fields: { [F.QG.reviewer]: [{ id: B.id }] } });
       if (i.kind === 'ws') { ws.push({ recordId: i.w.id, fields: { [WSF.rater]: [{ id: B.id }] } }); if (WIF.rater) for (const id of i.w.itemIds) wi.push({ recordId: id, fields: { [WIF.rater]: [{ id: B.id }] } }); }
       if (i.kind === 'at') at.push({ recordId: i.a.id, fields: { [ATF.rater]: [{ id: B.id }] } });
+      if (i.kind === 'roster') ro.push({ recordId: i.r.id, fields: { fldDUFtNeS: [{ id: B.id }] } });
+      if (i.kind === 'mr') { mr.push({ recordId: i.r.id, fields: { [MRF.rater]: [{ id: B.id }] } });
+        for (const it of itemsOf(i.r.mgr?.id, i.r.year, i.r.month)) mi.push({ recordId: it.id, fields: { [MIF.rater]: [{ id: B.id }] } }); }
     }
     /* 同一条季度目标可能同时改评价人和复核人，合并成一次写入 */
     const merge = arr => { const m = new Map(); for (const r of arr) m.set(r.recordId, { recordId: r.recordId, fields: { ...(m.get(r.recordId)?.fields || {}), ...r.fields } }); return [...m.values()]; };
@@ -1883,12 +2185,16 @@ function bindHo(V) {
       if (ws.length) await put(wsTbl, ws);
       if (wi.length) await put(wiTbl, wi);
       if (at.length) await put(atTbl, at);
+      if (ro.length) await put(await bitable.base.getTableById('tbl8LgVYdT3mjx6v'), ro);
+      if (mr.length) await put(mrTbl, mr);
+      if (mi.length) await put(miTbl, mi);
       toast(`已交接 ${sel.length} 项：${A.name} → ${B.name}`, 'ok', 6000);
       hoA = ''; hoB = null; hoOff = new Set();
       const kh2 = await readTable('KH');
       window.__khAll = kh2.map(r => ({ id: r.id, name: text(r.f[F.KH.name]).trim(), year: text(r.f[F.KH.year]), emp: users(r.f[F.KH.emp])[0] || null, dept: text(r.f[F.KH.dept]).trim(),
         post: text(r.f[F.KH.post]).trim(), rater: users(r.f[F.KH.rater])[0] || null, reviewer: users(r.f[F.KH.reviewer])[0] || null }));
       khRows = window.__khAll.filter(r => r.year === year).sort((a, b) => (a.dept + a.name).localeCompare(b.dept + b.name, 'zh'));
+      rosterMe = undefined; await rosterIdentity();
       await reload();
     } catch (e) { go.disabled = false; toast('交接失败：' + permHint(e) + '（已完成的部分不会回退，请刷新后查看剩余项再交接一次）', 'err', 0); }
   });
@@ -1921,6 +2227,7 @@ function renderHr() {
       : (r.result === '已核定' ? `<div class="hint" style="margin-top:6px">已核定（得分 ${r.score !== null ? r.score.toFixed(2) : '—'}），不能再解锁</div>` : `<div class="actions"><button class="link" data-unlock="${r.id}">解锁</button></div>`)}</div>`).join('')).join('') : '<div class="empty">暂无</div>'}</div>`;
   h += hrWeekHtml();
   h += hrAttHtml();
+  h += hrMonthHtml();
   h += hoHtml();
   h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#2ea121"></span>👥 人员目录</div>
     <div class="hint">部门负责人填部门目标时，「负责人」「监督或支持人」从人员目录里选。有新员工入职、离职或调岗后，点一下同步（只同步姓名、人员、部门三项）。</div>
@@ -1929,6 +2236,7 @@ function renderHr() {
   const V = $('viewHr');
   $('btnSyncDir').onclick = () => syncDirectory($('btnSyncDir'));
   bindHrWeek();
+  bindHrMonth();
   bindHo(V);
   V.querySelectorAll('[data-hq]').forEach(b => b.onclick = () => { hrQ = b.dataset.hq; renderHr(); });
   $('hrDept').onchange = () => { hrDept = $('hrDept').value; renderHr(); };
