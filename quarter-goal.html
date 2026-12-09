@@ -440,6 +440,7 @@ function render() {
   if (isAdmin || rateWeeks().length) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
   if (myDepts.length) modes.push(['dept', '🏢 部门年度目标', 0]);
   if (isAdmin) modes.push(['hr', '🔒 人力管理', 0]);
+  if (!firstRendered) { firstRendered = true; if (myDepts.length && !todo && (person.noRow || isAdmin === false)) mode = 'dept'; }   // 部门负责人没有待办时，先打开部门年度目标
   if (!modes.some(m => m[0] === mode)) mode = modes[0]?.[0] || 'my';
   $('modeBar').style.display = modes.length > 1 || person.noRow ? '' : 'none';
   $('modeBar').innerHTML = modes.map(([k, n, c]) => `<button class="${k === mode ? 'on' : ''}" data-mode="${k}">${n}${c ? `<span class="badge">${c}</span>` : ''}</button>`).join('');
@@ -1230,7 +1231,7 @@ const DGF = { title: 'fldPq0sv5H', year: 'fld1NOltrL', dept: 'fldkXz3gxE', measu
 const DIR = { table: 'tblOtbpYM3ACXLeO', name: 'fldSe2olnd', user: 'fldb8FY9a0', dept: 'fldFljCNDn' };
 const ROSTER = { table: 'tbl8LgVYdT3mjx6v', user: 'fldyWdryWf', depts: 'fldrYI2bkf' };
 
-let myDepts = [], dgDept = '', dgSub = 'form', dgForm = null, dgEditIdx = -1, dgList = [], directory = null, dgOptMap = null;
+let firstRendered = false, myDepts = [], dgDept = '', dgSub = 'form', dgForm = null, dgEditIdx = -1, dgList = [], directory = null, dgOptMap = null;
 const dgKey = () => `dg-draft:${person?.emp?.id || person?.id}:${year}:${dgDept}`;
 const newDraft = (keep = {}) => ({ uid: Math.random().toString(36).slice(2), category: keep.category || '', goalName: '', measure: '', belongTo: keep.belongTo || '', belongOther: !!keep.belongOther,
   dimension: '', bizIndicatorType: '', amount: '', currency: '', threeTier: {}, workNature: '', frequencyRule: '', deadlineType: '', serviceTarget: '', projectStage: '',
