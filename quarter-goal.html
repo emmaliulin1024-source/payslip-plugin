@@ -117,6 +117,7 @@
 </head>
 <body>
 <div class="banner"><div class="ico">🎯</div><div><h3>绩效工作台</h3><div class="sub">目标填报、周目标、评价打分，都在这里完成</div></div></div>
+<div id="simBar" class="admin" style="display:none;margin:0 0 12px"></div>
 
 <div class="card">
   <div class="row">
@@ -208,6 +209,9 @@ const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 存不了就算了 */ } },
 };
+/* 人力测试用：按设定的日期运行（只影响这台电脑上的插件，写进表里的数据不受影响） */
+const SIM_DATE = (() => { const v = store.get('qg-sim-date'); return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; })();
+if (SIM_DATE) { const real = Date.now.bind(Date), off = new Date(SIM_DATE + 'T10:00:00').getTime() - real(); Date.now = () => real() + off; }
 
 /* ===== 单元格值读取 ===== */
 function text(v) {
@@ -297,7 +301,14 @@ async function loadOptions(key) {
 const stubTable = () => ({ __stub: true, async getRecords() { return { records: [], hasMore: false }; }, async getFieldMetaList() { return []; },
   async addRecords() { throw new Error('没有这张表的权限'); }, async setRecords() { throw new Error('没有这张表的权限'); }, async setRecord() { throw new Error('没有这张表的权限'); } });
 /* ===== 启动 ===== */
+function showSimBar() {
+  if (!SIM_DATE) return;
+  const b = $('simBar'); b.style.display = '';
+  b.innerHTML = `🧪 测试模式：插件按 <b>${SIM_DATE}</b> 这一天运行（只影响你这台电脑）。<a href="#" id="simOff">恢复真实日期</a>`;
+  $('simOff').onclick = ev => { ev.preventDefault(); store.set('qg-sim-date', null); location.reload(); };
+}
 async function init() {
+  showSimBar();
   try {
     bitable = window.__BITABLE_MOCK__ || (await import('https://esm.sh/@lark-base-open/js-sdk@0.3.5')).bitable;
     for (const k of Object.keys(T)) {
@@ -319,7 +330,7 @@ async function init() {
     window.__khAll = allKh;
     let years = [...new Set(allKh.map(r => r.year).filter(Boolean))].sort();
     if (!years.length) years = Object.keys(optMap[F.QG.year] || OPT_FALLBACK[F.QG.year]).sort();   // 管理层：总表里没有本人，只做评价/复核
-    const now = new Date(), cy = now.getFullYear();
+    const now = new Date(Date.now()), cy = now.getFullYear();
     const want = String(now.getMonth() >= 10 ? cy + 1 : cy);   // 11、12 月默认填下一年
     year = years.includes(want) ? want : (years.find(y => +y >= cy) || years[years.length - 1]);
     $('year').innerHTML = years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('');
@@ -418,7 +429,7 @@ async function afterPerson() {
   if (!person) { $('info').innerHTML = '<div class="hint" style="grid-column:1/-1">请选择人员</div>'; $('main').style.display = 'none'; $('loading').style.display = 'none'; return; }
   if (person.noRow) { $('info').innerHTML = ''; quarter = 'Q1'; drafts = []; mode = 'rev'; await reload(); return; }
   $('info').innerHTML = `<div><span class="ic ic-blue">👤</span><span><small>姓名</small><b>${esc(person.name)}</b></span></div><div><span class="ic ic-green">🏢</span><span><small>${esc(person.dept || '部门')}</small><b>${esc(person.post || '—')}</b></span></div><div><span class="ic ic-orange">✅</span><span><small>评价人</small><b>${esc(person.rater?.name || '未设置')}</b></span></div>`;
-  const cy = new Date().getFullYear();
+  const cy = new Date(Date.now()).getFullYear();
   quarter = (+year === cy) ? quarterOf(Date.now()) : 'Q1';
   drafts = store.get(draftKey()) || [];
   await reload();
@@ -446,6 +457,16 @@ async function resolveNoRow() {
   $('info').innerHTML = `<div style="grid-column:1/-1"><span class="ic ic-blue">👤</span><span><small>${esc(person.name || '当前用户')}</small><b>你不在季度目标考核名单里（管理层按月目标考核），这里只处理下属的评价和复核。</b></span></div>`;
 }
 const draftKey = () => `qg-draft:${person?.id}:${year}`;
+/* 插件刚写进去的人员只有 ID，没有姓名：从总表 / 名单 / 人员目录里补上 */
+function fillNames() {
+  const m = new Map(), put = u => { if (u && u.id && u.name) m.set(u.id, u.name); };
+  for (const r of window.__khAll || []) [r.emp, r.rater, r.reviewer].forEach(put);
+  for (const r of rosterAll || []) { put(r.user); put(r.mRater); if (r.user && !r.user.name && r.name) m.set(r.user.id, r.name); }
+  for (const r of qgAll) [r.emp, r.rater, r.reviewer].forEach(put);
+  for (const w of wsAll || []) [w.emp, w.rater].forEach(put);
+  for (const p of directory || []) if (!m.has(p.id)) m.set(p.id, p.name);
+  for (const g of dgAll) [...g.owners, ...g.supports, g.reporter].forEach(u => { if (u && u.id && !u.name && m.has(u.id)) u.name = m.get(u.id); });
+}
 
 async function reload() {
   $('loading').style.display = ''; $('main').style.display = 'none';
@@ -470,7 +491,8 @@ async function reload() {
       reviewer: users(r.f[F.QG.reviewer])[0] || null, reviewComment: text(r.f[F.QG.reviewComment]).trim(), resultReview: text(r.f[F.QG.resultReview]),
     }));
     if (person.noRow) await resolveNoRow();
-    await Promise.all([loadMyDepts(), loadWeeks(), loadAtt(), rosterIdentity(), loadMonthly(), isAdmin ? loadDirectory() : null]);
+    await Promise.all([loadMyDepts(), loadWeeks(), loadAtt(), rosterIdentity(), loadMonthly(), (isAdmin || myRoster()?.reviewDG) ? loadDirectory() : null]);
+    fillNames();
     if (person.noRow) {
       const b = $('info').querySelector('b'), ro = myRoster(), deptsTxt = isAdmin ? '各部门（人力可代填）' : myDepts.join('、');
       const leader = ro && !ro.mRater && !ro.depts;
@@ -969,7 +991,7 @@ const WSF = { title: 'fldrwxSy7Y', year: 'fldMDgDBEA', name: 'fldXvN8gIh', emp: 
   items: 'fldf0dbvGp', planN: 'fldYQOFOtP', doneN: 'fldqWLLwfT', score: 'fldpKNYow9', status: 'fldK9a8d44', kh: 'fld7ctWgdA',
   highlight: 'fldDRAcRx6', missReason: 'fld05DlElw', remedy: 'fldqZIy9lW', issue: 'fldPNVTRZR', issueCause: 'fld0IkOl8w', improve: 'fldysQukbM',
   analysis: 'fldbLEhd4r', advice: 'fldckjqwd2', adjQty: 'fldJ68CP0j', adjReason: 'fldOHrrd8l', quality: 'fld3Pu6mtz',
-  fb1: 'fld30PNsko', fb2: 'fldONlGZw5', fb3: 'fldUkLKb3S', nextOk: 'fldCC92ku5', nextPlan: 'fldnYqu1eC', leave: 'fldxnOX6ex' };
+  fb1: 'fld30PNsko', fb2: 'fldONlGZw5', fb3: 'fldUkLKb3S', nextOk: 'fldCC92ku5', nextPlan: 'fldnYqu1eC', leave: 'fldxnOX6ex', backNote: 'fldnLZ0fZi' };
 const WIF = { content: 'fldE2BCnUH', cat: 'fldw4pfgKs', deadline: 'fld9JmmMHn', diff: 'fldI8JFboa', type: 'fldkYrTaoR', done: 'fld1obnmb1', note: 'fldFNhc9po',
   week: 'fldL8hWRzt', dg: 'fldgN9xHMT', qg: 'fldgWGu7fT', emp: 'flddNOa3ad', rater: 'fld7ptcOTi' };
 const W_OPT = {
@@ -1026,7 +1048,7 @@ function parseWs(r) {
   return { id: r.recordId || r.id, year: text(f[WSF.year]), name: text(f[WSF.name]).trim(), emp: users(f[WSF.emp])[0] || null, rater: users(f[WSF.rater])[0] || null,
     dept: text(f[WSF.dept]).trim(), start: num(f[WSF.start]), itemIds: linkIds(f[WSF.items]), planN: num(f[WSF.planN]) || 0, doneN: num(f[WSF.doneN]) || 0,
     score: num(f[WSF.score]) || 0, status: text(f[WSF.status]), khIds: linkIds(f[WSF.kh]), leave: !!f[WSF.leave], quality: num(f[WSF.quality]), adjQty: num(f[WSF.adjQty]),
-    adjReason: text(f[WSF.adjReason]), analysis: text(f[WSF.analysis]), advice: text(f[WSF.advice]), nextOk: text(f[WSF.nextOk]), nextPlan: text(f[WSF.nextPlan]),
+    adjReason: text(f[WSF.adjReason]), backNote: text(f[WSF.backNote]).trim(), analysis: text(f[WSF.analysis]), advice: text(f[WSF.advice]), nextOk: text(f[WSF.nextOk]), nextPlan: text(f[WSF.nextPlan]),
     ...Object.fromEntries(SUMMARY.map(([k]) => [k, text(f[WSF[k]])])), ...Object.fromEntries(FEEDBACK.map(([k]) => [k, text(f[WSF[k]])])) };
 }
 function parseWi(id, f) {
@@ -1070,8 +1092,8 @@ const myWeeks = () => person?.emp ? wsAll.filter(w => w.year === year && w.emp &
 const rateWeeks = () => wsAll.filter(w => w.year === year && (isAdmin || (person?.emp && w.rater && w.rater.id === person.emp.id)) && !(person?.emp && w.emp && w.emp.id === person.emp.id && !isAdmin));
 const scored = w => w.leave || w.score > 0;
 const weekEnded = w => w.start && Date.now() >= addDays(w.start, 4);   // 周五起可以打分
-const overdue = w => !scored(w) && w.seq && curSeq(w.year || year) - w.seq >= 2;
-const pendRateW = () => rateWeeks().filter(w => !scored(w) && weekEnded(w) && w.seq <= maxSeq(year) && (isAdmin ? w.rater && person?.emp && w.rater.id === person.emp.id : true));
+const overdue = w => !scored(w) && !w.backNote && w.seq && curSeq(w.year || year) - w.seq >= 2;
+const pendRateW = () => rateWeeks().filter(w => !scored(w) && !w.backNote && weekEnded(w) && w.seq <= maxSeq(year) && (isAdmin ? w.rater && person?.emp && w.rater.id === person.emp.id : true));
 function myCats() {
   const d = person?.dept || '';
   const mine = catOpts.filter(o => { const p = o.split('｜')[0].replace(/部$/, ''); return p && d.startsWith(p); });
@@ -1111,7 +1133,8 @@ async function renderWeek() {
   let h = `<div class="card"><div class="row"><label>周次</label><select id="wkSel">${opts.map(i => `<option value="${i}" ${i === n ? 'selected' : ''}>${wLabel(year, i)}${relName(year, i) ? ' · ' + relName(year, i) : ''}</option>`).join('')}</select>
       <span class="tag tg-grey">${qOfSeq(n)}</span>${w ? `<span class="tag ${locked ? 'tg-green' : 'tg-blue'}">${locked ? (w.leave ? '本周不计（休假）' : '已评分') : '待评分'}</span>` : ''}</div>
     <div class="hint" style="margin-top:6px">每周一前填好本周计划；周五前勾选完成情况、补充计划外完成的工作并写总结；评价人 3 天内打分。打完分后这一周就不能再改了。</div>
-    ${!plan.length && pastMon && !locked && !w?.leave ? `<div class="cmt">这一周还没有计划内目标，计划应在周一前填好。</div>` : ''}</div>`;
+    ${!plan.length && pastMon && !locked && !w?.leave ? `<div class="cmt">这一周还没有计划内目标，计划应在周一前填好。</div>` : ''}
+    ${w?.backNote && !locked ? `<div class="cmt"><b>评价人退回修改：</b>${esc(w.backNote)}<br>请按意见修改目标或总结，改好后点下面的按钮。<div class="actions" style="margin-top:6px"><button class="btn pri" id="wResubmit">已修改，重新提交给评价人</button></div></div>` : ''}</div>`;
   if (locked) {
     const qty = w.adjQty ?? st.sug;
     h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#34c724"></span>⭐ 评价人打分</div>
@@ -1184,6 +1207,11 @@ async function renderWeek() {
       wiCache.delete(b.dataset.wdel); toast('已删除', 'ok'); await loadWeeks(); renderWeek();
     } catch (e) { toast('删除失败：' + permHint(e), 'err', 0); }
   }));
+  const rsb = $('wResubmit'); if (rsb) rsb.onclick = async () => {
+    rsb.disabled = true;
+    try { await wsSet(w.id, { [WSF.backNote]: seg('') }); toast('已重新提交，评价人会重新打分', 'ok'); await loadWeeks(); renderWeek(); }
+    catch (e) { rsb.disabled = false; toast('提交失败：' + permHint(e), 'err', 0); }
+  };
   const sv = $('wSave'); if (sv) sv.onclick = async () => {
     sv.disabled = true;
     try {
@@ -1198,26 +1226,73 @@ async function wiSet(id, fields) { if (typeof wiTbl.setRecords === 'function') a
 async function wsSet(id, fields) { if (typeof wsTbl.setRecords === 'function') await wsTbl.setRecords([{ recordId: id, fields }]); else await wsTbl.setRecord(id, { fields }); }
 
 /* ---- 评价人：🗓️ 周评分 ---- */
+let wrQDef = +(store.get('qg-wr-q') || 3), wrPick = {}, wrNotes = {};
 async function renderWRate() {
   const V = $('viewWRate'), all = rateWeeks().filter(w => w.seq && w.seq <= maxSeq(year));
   const mine = isAdmin ? all.filter(w => person?.emp && w.rater && w.rater.id === person.emp.id) : all;
-  const todo = mine.filter(w => !scored(w) && weekEnded(w)), late = todo.filter(overdue), done = mine.filter(scored).sort((a, b) => b.seq - a.seq);
-  const list = wrFilter === 'todo' ? todo.sort((a, b) => a.seq - b.seq) : done.slice(0, 60);
-  let h = `<div class="card"><div class="chips"><button class="${wrFilter === 'todo' ? 'on' : ''}" data-wrf="todo">待打分 (${todo.length})</button><button class="${wrFilter === 'done' ? 'on' : ''}" data-wrf="done">已打分 (${done.length})</button></div>
+  const todo = mine.filter(w => !scored(w) && !w.backNote && weekEnded(w)).sort((a, b) => a.seq - b.seq || a.name.localeCompare(b.name, 'zh'));
+  const back = mine.filter(w => !scored(w) && w.backNote), late = todo.filter(overdue), done = mine.filter(scored).sort((a, b) => b.seq - a.seq);
+  const list = wrFilter === 'todo' ? todo : wrFilter === 'back' ? back : done.slice(0, 60);
+  const stats = {}; for (const w of list) stats[w.id] = calc(await loadItems(w.itemIds), w.leave);
+  const qOf = w => wrPick[w.id] || wrQDef;
+  const easy = w => { const st = stats[w.id]; return st && st.sug >= 3 && qOf(w) >= 3; };   // 不需要写辅导的，可以一键同意
+  const batch = wrFilter === 'todo' ? todo.filter(easy) : [];
+  let h = `<div class="card"><div class="chips"><button class="${wrFilter === 'todo' ? 'on' : ''}" data-wrf="todo">待打分 (${todo.length})</button><button class="${wrFilter === 'back' ? 'on' : ''}" data-wrf="back">已退回 (${back.length})</button><button class="${wrFilter === 'done' ? 'on' : ''}" data-wrf="done">已打分 (${done.length})</button></div>
     ${late.length ? `<div class="cmt">有 ${late.length} 条已超过 1 周没打分，请尽快补评。</div>` : ''}
-    <div class="hint">员工周五提交后，请在 3 天内（最晚下周一）打分。打分前也请看一下他下周的计划是否合理。</div>
-    ${isAdmin ? '<div class="admin">你是管理员：这里只显示你本人作为评价人的记录；全员情况看「🔒 人力管理」。</div>' : ''}</div>`;
-  if (!list.length) h += `<div class="card"><div class="empty">${!mine.length ? '下属还没有开始填周目标。员工每周填写后，从那一周的周五起会出现在这里等你打分。' : wrFilter === 'todo' ? '没有待打分的周 👍' : '还没有打过分'}</div></div>`;
+    <div class="hint">员工周五提交后，请在 3 天内（最晚下周一）打分。没问题的直接「同意」（数量分按完成率自动算，质量分按你选的）；有问题写意见点「退回修改」，员工改完重新提交后会回到这里；要写辅导、调数量分的点「详细打分」。</div>
+    ${isAdmin ? '<div class="admin">你是管理员：这里只显示你本人作为评价人的记录；全员情况看「🔒 人力管理」。</div>' : ''}
+    ${wrFilter === 'todo' && todo.length ? `<div class="row" style="margin-top:10px"><label>质量分默认</label><span class="chips" style="margin:0">${[1, 2, 3, 4, 5].map(i => `<button class="${wrQDef === i ? 'on' : ''}" data-wqdef="${i}">${i} 分</button>`).join('')}</span></div>
+      <div class="actions" style="justify-content:flex-start"><button class="btn ok" id="wrAllOk" ${batch.length ? '' : 'disabled'}>一键同意（${batch.length} 条）</button>
+      ${todo.length > batch.length ? `<span class="hint">另有 ${todo.length - batch.length} 条有低于 3 分的项，需要写辅导，请逐条「详细打分」</span>` : ''}</div>` : ''}</div>`;
+  if (!list.length) h += `<div class="card"><div class="empty">${!mine.length ? '下属还没有开始填周目标。员工每周填写后，从那一周的周五起会出现在这里等你打分。' : wrFilter === 'todo' ? '没有待打分的周 👍' : wrFilter === 'back' ? '没有退回中的周' : '还没有打过分'}</div></div>`;
   for (const w of list) {
-    const open = wOpen === w.id;
-    h += `<div class="card"><div class="person-hd"><span><span class="av">${esc(w.name.slice(-2))}</span>${esc(w.name)}　<span class="tag tg-grey">${wLabel(w.year || year, w.seq)}</span>${overdue(w) ? '<span class="tag tg-red">漏评超过1周</span>' : ''}${scored(w) ? `<span class="tag tg-green">${w.leave ? '本周不计' : '周分 ' + w.score.toFixed(2)}</span>` : ''}</span>
-      <button class="link" data-wopen="${w.id}">${open ? '收起' : scored(w) ? '查看/修改' : '打分'}</button></div>`;
+    const open = wOpen === w.id, st = stats[w.id];
+    h += `<div class="card"><div class="person-hd"><span><span class="av">${esc(w.name.slice(-2))}</span>${esc(w.name)}　<span class="tag tg-grey">${wLabel(w.year || year, w.seq)}</span>${overdue(w) ? '<span class="tag tg-red">漏评超过1周</span>' : ''}${scored(w) ? `<span class="tag tg-green">${w.leave ? '本周不计' : '周分 ' + w.score.toFixed(2)}</span>` : ''}${w.backNote && !scored(w) ? '<span class="tag tg-red">已退回</span>' : ''}</span>
+      <button class="link" data-wopen="${w.id}">${open ? '收起' : scored(w) ? '查看/修改' : '详细打分'}</button></div>`;
     if (open) h += await rateWeekHtml(w);
+    else if (wrFilter === 'todo') {
+      const items = await loadItems(w.itemIds), plan = items.filter(i => i.type === '计划内'), extra = items.filter(i => i.type === '计划外完成');
+      const hasSum = SUMMARY.some(([k]) => w[k]), q = qOf(w);
+      h += `<div class="m">完成 ${st.doneN}/${st.planN}（${Math.round(st.rate * 100)}%）· 数量分 <b>${st.sug || '—'}</b> · 较难 ${st.hardN} 条${hasSum ? '' : ' · <span style="color:#d83931">没写总结</span>'}</div>
+        <div style="margin-top:4px">${plan.map(it => `<div class="m" style="margin:2px 0">${it.done ? '✅' : '⬜'} ${esc(it.content)}${!it.done && it.note ? `<span class="hint">（${esc(it.note)}）</span>` : ''}</div>`).join('')}${extra.map(it => `<div class="m" style="margin:2px 0">➕ ${esc(it.content)}</div>`).join('')}</div>
+        ${hasSum ? `<div class="done">${SUMMARY.filter(([k]) => w[k]).map(([k, l]) => `<b>${l}：</b>${esc(w[k])}`).join('<br>')}</div>` : ''}
+        <div class="row" style="margin-top:8px"><label>质量分</label><span class="chips" style="margin:0">${[1, 2, 3, 4, 5].map(i => `<button class="${q === i ? 'on' : ''}" data-wqp="${w.id}|${i}">${i}</button>`).join('')}</span>
+          <span class="hint">周分 ${st.sug ? ((st.sug + q) / 2).toFixed(2) : '—'}</span></div>
+        <textarea data-wrn="${w.id}" placeholder="评价 / 修改意见（同意时作为主管建议，退回时必填）" style="width:100%;margin-top:6px;min-height:40px">${esc(wrNotes[w.id] || '')}</textarea>
+        <div class="actions"><button class="btn warn" data-wrback="${w.id}">退回修改</button>${easy(w) ? `<button class="btn ok" data-wrok="${w.id}">同意</button>` : '<span class="hint">有低于 3 分的项，请点「详细打分」写辅导</span>'}</div>`;
+    } else if (wrFilter === 'back') h += `<div class="cmt"><b>退回意见：</b>${esc(w.backNote)}</div><div class="hint" style="margin-top:6px">等员工修改后重新提交，会回到「待打分」。</div>`;
     h += `</div>`;
   }
   V.innerHTML = h;
   V.querySelectorAll('[data-wrf]').forEach(b => b.onclick = () => { wrFilter = b.dataset.wrf; wOpen = null; renderWRate(); });
   V.querySelectorAll('[data-wopen]').forEach(b => b.onclick = () => { wOpen = wOpen === b.dataset.wopen ? null : b.dataset.wopen; renderWRate(); });
+  V.querySelectorAll('[data-wqdef]').forEach(b => b.onclick = () => { wrQDef = +b.dataset.wqdef; store.set('qg-wr-q', wrQDef); wrPick = {}; renderWRate(); });
+  V.querySelectorAll('[data-wqp]').forEach(b => b.onclick = () => { const [id, q] = b.dataset.wqp.split('|'); wrPick[id] = +q; renderWRate(); });
+  V.querySelectorAll('[data-wrn]').forEach(t => t.oninput = () => { wrNotes[t.dataset.wrn] = t.value; });
+  const quick = async (ws, label, btn) => {
+    if (btn) btn.disabled = true;
+    try {
+      for (let i = 0; i < ws.length; i += 100) {
+        const part = ws.slice(i, i + 100).map(w => {
+          const note = (wrNotes[w.id] || '').trim(), f = { [WSF.quality]: qOf(w), [WSF.adjQty]: null, [WSF.backNote]: seg('') };
+          if (note) f[WSF.advice] = seg(note);
+          return { recordId: w.id, fields: f };
+        });
+        if (typeof wsTbl.setRecords === 'function') await wsTbl.setRecords(part); else for (const r of part) await wsTbl.setRecord(r.recordId, { fields: r.fields });
+      }
+      ws.forEach(w => { delete wrNotes[w.id]; delete wrPick[w.id]; });
+      toast(label, 'ok'); await loadWeeks(); render();
+    } catch (e) { if (btn) btn.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
+  };
+  V.querySelectorAll('[data-wrok]').forEach(b => b.onclick = () => { const w = wsAll.find(x => x.id === b.dataset.wrok); if (w) quick([w], `已打分：${w.name} 周分 ${((stats[w.id].sug + qOf(w)) / 2).toFixed(2)}`, b); });
+  V.querySelectorAll('[data-wrback]').forEach(b => b.onclick = async () => {
+    const id = b.dataset.wrback, note = (wrNotes[id] || '').trim();
+    if (!note) { toast('请先写修改意见，员工才知道改什么', 'err'); V.querySelector(`[data-wrn="${id}"]`)?.focus(); return; }
+    b.disabled = true;
+    try { await wsSet(id, { [WSF.backNote]: seg(note) }); delete wrNotes[id]; toast('已退回给员工修改', 'ok'); await loadWeeks(); render(); }
+    catch (e) { b.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
+  });
+  const ao = $('wrAllOk'); if (ao) ao.onclick = () => armThen(ao, `确认一键同意 ${batch.length} 条？再点一次`, () => quick(batch, `已一键打分 ${batch.length} 条`, ao));
   V.querySelectorAll('[data-wq]').forEach(b => b.onclick = () => { V.querySelectorAll('[data-wq]').forEach(x => x.classList.toggle('on', x === b)); $('wrQ').value = b.dataset.wq; updLow(); });
   const updLow = () => { const q = +($('wrQ')?.value || 0), a = $('wrAdj')?.value, sug = +($('wrSug')?.value || 0), qty = a === '' || a === undefined ? sug : +a;
     const low = (q && q < 3) || (qty && qty < 3); const el = $('wrLowHint'); if (el) el.style.display = low ? '' : 'none'; };
@@ -1264,7 +1339,7 @@ async function submitRate(id, btn) {
     if (adj !== null && adj !== sug && !reason) { toast('改了数量分，请写调整原因', 'err'); return; }
     if ((q < 3 || qty < 3) && !fb.fb1 && !fb.fb2 && !fb.fb3) { toast('有低于 3 分的项，三项辅导至少填一项', 'err'); return; }
   }
-  const f = { [WSF.leave]: leave, [WSF.quality]: q || null, [WSF.adjQty]: adj, [WSF.adjReason]: seg(reason), [WSF.advice]: seg($('wrAdv').value.trim()), [WSF.nextPlan]: seg($('wrNxP').value.trim()),
+  const f = { [WSF.backNote]: seg(''), [WSF.leave]: leave, [WSF.quality]: q || null, [WSF.adjQty]: adj, [WSF.adjReason]: seg(reason), [WSF.advice]: seg($('wrAdv').value.trim()), [WSF.nextPlan]: seg($('wrNxP').value.trim()),
     [WSF.analysis]: $('wrAn').value ? wSelOpt(WSF.analysis, $('wrAn').value) : null, [WSF.nextOk]: $('wrNx').value ? wSelOpt(WSF.nextOk, $('wrNx').value) : null };
   for (const [k] of FEEDBACK) f[WSF[k]] = seg(fb[k]);
   btn.disabled = true;
@@ -1348,7 +1423,7 @@ function mySubs() {
   for (const w of wsAll) if (w.year === year && w.rater && w.rater.id === me) add(w.emp, w.name, w.khIds[0], w.dept);
   return [...m.values()].sort((a, b) => (a.dept + a.name).localeCompare(b.dept + b.name, 'zh'));
 }
-const curQ = () => (+year === new Date().getFullYear() ? quarterOf(Date.now()) : (+year < new Date().getFullYear() ? 'Q4' : 'Q1'));
+const curQ = () => (+year === new Date(Date.now()).getFullYear() ? quarterOf(Date.now()) : (+year < new Date(Date.now()).getFullYear() ? 'Q4' : 'Q1'));
 /* 季度最后两周起到下季度，算「该评了」 */
 const attDue = q => { const end = qEnd(year, q); return Date.now() >= end - 14 * DAY; };
 const pendAtt = () => { const subs = mySubs(); let n = 0; for (const q of ['Q1', 'Q2', 'Q3', 'Q4']) if (attDue(q)) n += subs.filter(p => !atOf(p, q)?.done).length; return n; };
@@ -1454,7 +1529,7 @@ let mrTbl = null, miTbl = null, mrAll = [], miAll = [], mSel = null, mrOpen = nu
 const mSelOpt = (fid, name) => { const id = M_OPT[fid]?.[name]; return id ? { id, text: String(name) } : null; };
 const mEnd = (y, m) => new Date(+y, m, 0).getTime();            // 当月最后一天
 const mStart = (y, m) => new Date(+y, m - 1, 1).getTime();
-const nowYM = () => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() }; };
+const nowYM = () => { const d = new Date(Date.now()); return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() }; };
 function curMonthOf(y) { const n = nowYM(); return +y === n.y ? n.m : (+y < n.y ? 12 : 0); }
 const maxMonthOf = y => Math.min(12, Math.max(1, curMonthOf(y) + 1));
 const myRoster = () => person?.emp ? (rosterAll || []).find(r => r.user && r.user.id === person.emp.id) : ((rosterAll || []).length === 1 ? rosterAll[0] : null);
@@ -1733,9 +1808,16 @@ const ROSTER = { table: 'tbl8LgVYdT3mjx6v', user: 'fldyWdryWf', depts: 'fldrYI2b
 
 let firstRendered = false, myDepts = [], dgDept = '', dgSub = 'form', dgForm = null, dgEditIdx = -1, dgList = [], directory = null, dgOptMap = null;
 const dgKey = () => `dg-draft:${isAdmin ? 'hr' : (person?.emp?.id || person?.id)}:${year}:${dgDept}`;
-const newDraft = (keep = {}) => ({ uid: Math.random().toString(36).slice(2), category: keep.category || '', goalName: '', measure: '', belongTo: keep.belongTo || '', belongOther: !!keep.belongOther,
-  dimension: '', bizIndicatorType: '', amount: '', currency: '', threeTier: {}, workNature: '', frequencyRule: '', deadlineType: '', serviceTarget: '', projectStage: '',
-  responsible: [], supporters: [], deadline: '', milestones: [] });
+const DG_KEEP = ['category', 'belongTo', 'belongOther', 'dimension', 'bizIndicatorType', 'currency', 'workNature', 'frequencyRule', 'deadlineType', 'projectStage', 'responsible', 'supporters', 'deadline'];
+const newDraft = (keep = {}) => {
+  const d = { uid: Math.random().toString(36).slice(2), category: '', goalName: '', measure: '', belongTo: '', belongOther: false,
+    dimension: '', bizIndicatorType: '', amount: '', currency: '', threeTier: {}, workNature: '', frequencyRule: '', deadlineType: '', serviceTarget: '', projectStage: '',
+    responsible: [], supporters: [], deadline: '', milestones: [] };
+  for (const k of DG_KEEP) if (keep && keep[k] !== undefined && keep[k] !== null) d[k] = JSON.parse(JSON.stringify(keep[k]));
+  d.carried = !!(keep && keep.category);
+  return d;
+};
+const dgLastKey = () => `dg-last:${isAdmin ? 'hr' : (person?.emp?.id || person?.id)}:${dgDept}`;   // 记住上一条的分类、归属、负责人等
 
 async function loadMyDepts() {
   myDepts = [];
@@ -1843,8 +1925,9 @@ async function renderDept() {
   const V = $('viewDept');
   if (!myDepts.length) { V.innerHTML = '<div class="card"><div class="empty">你不是部门负责人，没有需要填报的部门目标。</div></div>'; return; }
   if (!dgDept || !myDepts.includes(dgDept)) { dgDept = myDepts[0]; dgList = store.get(dgKey()) || []; dgForm = null; }
-  if (!dgForm) dgForm = newDraft();
+  if (!dgForm) dgForm = newDraft(store.get(dgLastKey()) || {});
   await Promise.all([loadDirectory(), loadDgOptions()]);
+  fillNames();
   const entry = ENTRY_OF(dgDept), submitted = dgAll.filter(g => g.year === year && g.dept === dgDept);
   const subs = [['form', '✏️ 逐条填写'], ['paste', '📋 粘贴导入'], ['list', `📦 待提交清单${dgList.length ? ` (${dgList.length})` : ''}`], ['done', `✅ 本部门已提交 (${submitted.length})${submitted.some(g => dgRevOf(g) === '退回修改') ? ` · 退回 ${submitted.filter(g => dgRevOf(g) === '退回修改').length}` : ''}`]];
   let h = `<div class="card"><div class="row"><label>部门</label><select id="dgDept">${myDepts.map(d => `<option ${d === dgDept ? 'selected' : ''}>${d}</option>`).join('')}</select>
@@ -1856,7 +1939,7 @@ async function renderDept() {
   if (dgSub === 'list') h += dgListHtml(entry);
   if (dgSub === 'done') h += dgDoneHtml(submitted);
   V.innerHTML = h;
-  $('dgDept').onchange = () => { dgDept = $('dgDept').value; dgEdit = null; dgList = store.get(dgKey()) || []; dgForm = newDraft(); dgEditIdx = -1; renderDept(); };
+  $('dgDept').onchange = () => { dgDept = $('dgDept').value; dgEdit = null; dgList = store.get(dgKey()) || []; dgForm = newDraft(store.get(dgLastKey()) || {}); dgEditIdx = -1; renderDept(); };
   V.querySelectorAll('[data-dgsub]').forEach(b => b.onclick = () => { dgSub = b.dataset.dgsub; renderDept(); });
   if (dgSub === 'form') bindDgForm(entry);
   if (dgSub === 'paste') bindDgPaste(entry);
@@ -1882,6 +1965,7 @@ function dgFormHtml(entry) {
   const fld = (label, inner, req) => `<div class="f"><small>${label}${req ? ' *' : ''}</small>${inner}</div>`;
   let h = `<div class="card"><div class="sec-title"><span class="bar"></span>${dgEditIdx >= 0 ? '✏️ 修改清单中的目标' : '➕ 新增一条部门目标'}</div>
     ${entry === 'project' ? '<div class="hint">💡 请先按子项目分别填写「交付」「收汇」两项经营指标，再填其他维度。</div>' : ''}
+    ${e.carried && dgEditIdx < 0 ? '<div class="hint" style="color:#245bdb">已沿用上一条的分类、归属、维度、负责人等，只需填目标名称、衡量标准，再改不一样的地方。要全部重来点「清空」。</div>' : ''}
     ${fld('分类', `<div class="row"><label><input type="radio" name="dgcat" value="业务目标" ${biz ? 'checked' : ''}> 业务目标</label><label><input type="radio" name="dgcat" value="管理目标" ${mgmt ? 'checked' : ''}> 管理目标</label></div>`, 1)}`;
   if (e.category) {
     h += fld('目标名称', `<input type="text" data-k="goalName" value="${esc(e.goalName)}" placeholder="请输入目标名称">`, 1);
@@ -1946,8 +2030,8 @@ function bindDgForm(entry) {
     renderDept();
   });
   V.querySelectorAll('[data-prm]').forEach(a => a.onclick = () => { const [key, i] = a.dataset.prm.split(':'); e[key].splice(+i, 1); renderDept(); });
-  const rs = $('dgReset'); if (rs) rs.onclick = () => { dgForm = newDraft(); renderDept(); };
-  const cc = $('dgCancel'); if (cc) cc.onclick = () => { dgForm = newDraft(); dgEditIdx = -1; renderDept(); };
+  const rs = $('dgReset'); if (rs) rs.onclick = () => { store.set(dgLastKey(), null); dgForm = newDraft(); renderDept(); };
+  const cc = $('dgCancel'); if (cc) cc.onclick = () => { dgForm = newDraft(store.get(dgLastKey()) || {}); dgEditIdx = -1; renderDept(); };
   $('dgAddList').onclick = () => {
     if (!e.deadline) { const ds = e.milestones.map(m => m.date).filter(Boolean).sort(); if (ds.length) e.deadline = ds[ds.length - 1]; }
     const miss = dgValidate(e, entry);
@@ -1955,7 +2039,8 @@ function bindDgForm(entry) {
     if (dgEditIdx >= 0) { dgList[dgEditIdx] = e; dgEditIdx = -1; toast('已保存修改', 'ok'); dgSub = 'list'; }
     else { dgList.push(e); toast(`已加入清单（共 ${dgList.length} 条）`, 'ok'); }
     store.set(dgKey(), dgList);
-    dgForm = newDraft({ category: e.category, belongTo: e.belongTo, belongOther: e.belongOther });
+    const tpl = Object.fromEntries(DG_KEEP.map(k => [k, e[k]])); store.set(dgLastKey(), tpl);
+    dgForm = newDraft(tpl);
     renderDept();
   };
 }
@@ -2378,7 +2463,12 @@ function renderHr() {
   h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#2ea121"></span>👥 人员目录</div>
     <div class="hint">部门负责人填部门目标时，「负责人」「监督或支持人」从人员目录里选。有新员工入职、离职或调岗后，点一下同步（只同步姓名、人员、部门三项）。</div>
     <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="btnSyncDir">🔄 同步人员目录</button></div></div>`;
+  if (hrReal) h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#8f959e"></span>🧪 测试日期（只给人力测试用）</div>
+    <div class="hint">周目标要等到那一周开始才能勾选完成、写总结，周五起评价人才能打分；月度述职也按日期开放。上线前想提前测试，可以让插件按某一天运行。只影响你这台电脑上的插件，别人不受影响；测完记得恢复。</div>
+    <div class="row" style="margin-top:8px"><input type="date" id="simDate" value="${SIM_DATE}"><button class="btn" id="simSet">按这一天运行</button>${SIM_DATE ? '<button class="btn" id="simClear">恢复真实日期</button>' : ''}</div></div>`;
   $('viewHr').innerHTML = h;
+  const ss = $('simSet'); if (ss) ss.onclick = () => { const v = $('simDate').value; if (!v) { toast('请选择日期', 'err'); return; } store.set('qg-sim-date', v); location.reload(); };
+  const sc = $('simClear'); if (sc) sc.onclick = () => { store.set('qg-sim-date', null); location.reload(); };
   const V = $('viewHr');
   $('btnSyncDir').onclick = () => syncDirectory($('btnSyncDir'));
   bindHrWeek();
