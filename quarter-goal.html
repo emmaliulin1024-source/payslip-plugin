@@ -78,8 +78,8 @@
   #msg.ok { background: #2ea121; } #msg.err { background: #d83931; } #msg.info { background: #3370ff; }
   .hint { font-size: 13px; color: #8f959e; }
   .admin { background: #fff7e6; color: #b25c00; border-radius: 8px; padding: 6px 10px; font-size: 13px; margin-top: 10px; }
-  .modebar { display: flex; gap: 6px; margin-bottom: 12px; background: #fff; border-radius: 12px; padding: 5px; box-shadow: 0 1px 3px rgba(31,35,41,.06); }
-  .modebar button { flex: 1; border: 0; background: transparent; padding: 9px 4px; border-radius: 9px; cursor: pointer; font: inherit; font-size: 15px; font-weight: 600; color: #646a73; display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .modebar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; background: #fff; border-radius: 12px; padding: 5px; box-shadow: 0 1px 3px rgba(31,35,41,.06); }
+  .modebar button { flex: 1 1 auto; white-space: nowrap; border: 0; background: transparent; padding: 9px 4px; border-radius: 9px; cursor: pointer; font: inherit; font-size: 15px; font-weight: 600; color: #646a73; display: flex; align-items: center; justify-content: center; gap: 6px; }
   .modebar button.on { background: #1f2329; color: #fff; }
   .modebar .badge { background: #f54a45; color: #fff; border-radius: 10px; font-size: 12px; padding: 0 7px; line-height: 18px; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -100,7 +100,15 @@
   button.ok { background: #2ea121; border-color: #2ea121; color: #fff; font-weight: 600; }
   button.ok:hover { background: #237b19; color: #fff; }
   button.warn { border-color: #f54a45; color: #d83931; background: #fff; }
-  @media (max-width: 420px) { .info { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) {
+    body { padding: 8px; }
+    .banner { padding: 10px 12px; } .banner .ico { font-size: 24px; } .banner h3 { font-size: 16px; } .banner .sub { display: none; }
+    .card { padding: 12px; }
+    .info { gap: 6px; margin-top: 10px; } .info > div { padding: 6px 8px; } .info .ic { display: none; } .info b { font-size: 13px; } .info small { font-size: 11px; }
+    .modebar button { font-size: 13px; padding: 7px 8px; }
+    .sec-title { font-size: 15px; flex-wrap: wrap; }
+  }
+  @media (max-width: 300px) { .info { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -140,6 +148,7 @@
       <button class="btn pri" id="btnSubmit">提交给评价人确认</button>
     </div>
   </div>
+  <div id="myAtt"></div>
   </div>
   <div id="viewRev" style="display:none"></div>
   <div id="viewWeek" style="display:none"></div>
@@ -306,7 +315,7 @@ async function init() {
     year = years.includes(want) ? want : (years.find(y => +y >= cy) || years[years.length - 1]);
     $('year').innerHTML = years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('');
     $('year').onchange = () => { year = $('year').value; pickPerson(ids); };
-    $('person').onchange = () => { person = khRows.find(r => r.id === $('person').value) || null; afterPerson(); };
+    $('person').onchange = () => { person = khRows.find(r => r.id === $('person').value) || null; if (person) store.set('qg-admin-pick', person.id); afterPerson(); };
     window.__ids = ids;
     pickPerson(ids);
   } catch (e) {
@@ -331,7 +340,8 @@ function pickPerson(ids) {
     $('person').innerHTML = (me ? '' : '<option value="">请选择</option>') + khRows.map(r => `<option value="${r.id}" ${me && r.id === me.id ? 'selected' : ''}>${esc(r.dept)} · ${esc(r.name)}</option>`).join('');
     $('adminNote').style.display = '';
     $('adminNote').textContent = `你能看到 ${khRows.length} 人的记录（管理员）。可以切换人员查看或代填；普通员工打开时只会看到自己。`;
-    person = me;
+    const last = store.get('qg-admin-pick'); person = me || khRows.find(r => r.id === last) || null;
+    if (person) $('person').value = person.id;
   } else {
     $('pickWrap').style.display = 'none'; $('adminNote').style.display = 'none';
     person = khRows[0];
@@ -394,7 +404,7 @@ async function reload() {
       reviewer: users(r.f[F.QG.reviewer])[0] || null, reviewComment: text(r.f[F.QG.reviewComment]).trim(), resultReview: text(r.f[F.QG.resultReview]),
     }));
     if (person.noRow) await resolveNoRow();
-    await Promise.all([loadMyDepts(), loadWeeks()]);
+    await Promise.all([loadMyDepts(), loadWeeks(), loadAtt()]);
     if (person.noRow && myDepts.length) { const b = $('info').querySelector('b'); if (b) b.textContent = `你不在季度目标考核名单里（管理层按月目标考核）。这里处理下属的评价和复核，并填报 ${myDepts.join('、')} 的部门年度目标。`; }
     render();
   } catch (e) {
@@ -433,9 +443,9 @@ const pendRvRes = l => l.filter(r => (r.status === '已确认' || r.status === '
 function render() {
   $('main').style.display = '';
   $('yrTag').textContent = year + ' 年度';
-  const rl = revList(), vl = reviewList(), todo = pendConfirm(rl).length + pendRate(rl).length + pendRvGoal(vl).length + pendRvRes(vl).length;
+  const rl = revList(), vl = reviewList(), todo = pendAtt() + pendConfirm(rl).length + pendRate(rl).length + pendRvGoal(vl).length + pendRvRes(vl).length;
   const modes = person.noRow ? [] : [['my', '🙋 我的目标', 0]];
-  if (rl.length || vl.length || isAdmin || person.noRow) modes.push(['rev', '📝 待我处理', todo]);
+  if (rl.length || vl.length || isAdmin || person.noRow || mySubs().length) modes.push(['rev', '📝 待我处理', todo]);
   if (!person.noRow) modes.splice(1, 0, ['week', '📅 周目标', 0]);
   if (isAdmin || rateWeeks().length) modes.push(['wrate', '🗓️ 周评分', pendRateW().length]);
   if (myDepts.length) modes.push(['dept', '🏢 部门年度目标', 0]);
@@ -451,7 +461,7 @@ function render() {
   $('viewDept').style.display = mode === 'dept' ? '' : 'none';
   $('viewWeek').style.display = mode === 'week' ? '' : 'none';
   $('viewWRate').style.display = mode === 'wrate' ? '' : 'none';
-  if (mode === 'my') { renderDG(); renderTabs(); renderQG(); renderDrafts(); }
+  if (mode === 'my') { renderDG(); renderTabs(); renderQG(); renderDrafts(); $('myAtt').innerHTML = myAttHtml(); }
   if (mode === 'rev') renderRev();
   if (mode === 'hr') renderHr();
   if (mode === 'dept') renderDept();
@@ -748,9 +758,11 @@ function renderRev() {
   }
   }
   h += renderReviewPart();
+  h += attHtml();
   $('viewRev').innerHTML = h;
   const V = $('viewRev');
   bindReview(V);
+  bindAtt(V, renderRev);
   V.querySelectorAll('[data-rq]').forEach(b => b.onclick = () => { revQ = b.dataset.rq; renderRev(); });
   const confirmIds = (ids, b, txt) => {
     const withRv = ids.filter(id => qgAll.find(r => r.id === id)?.reviewer), noRv = ids.filter(id => !withRv.includes(id));
@@ -1203,6 +1215,129 @@ function bindHrWeek() {
   });
 }
 
+/* ===== 季度态度评价（B 分） ===== */
+const AT = 'tblwNiNlU1Ui4QO5';
+const ATF = { title: 'fldE4zvqvn', year: 'fldIYnZrtx', name: 'fldjck3gf6', emp: 'fldAwBEkHe', rater: 'fldTJno8KV', q: 'fld1E6pF6r', example: 'fldrmGRwxM', b: 'fld6ImduzH', kh: 'fldnQ2bZB0' };
+const AT_ITEMS = [['fldNaOU6nn', '严格认真'], ['fldYhnLIiR', '主动高效'], ['fldUjLhDOi', '团结协作'], ['fldPIF0DzI', '客户意识'], ['fldfuz6sxw', '学习总结']];
+const AT_OPT = { [ATF.year]: { 2027: 'optXVRiCIS', 2028: 'optKeD9ckC', 2029: 'optHruF2lC', 2030: 'opt3Gqysqz', 2031: 'optiRQAlpN', 2032: 'optS5u0nlr' },
+  [ATF.q]: { Q1: 'optzK2cJKG', Q2: 'optOkOhT10', Q3: 'optubvPh0o', Q4: 'optpOSikqF' } };
+let atTbl = null, atAll = [], atQ = null, atOpen = null, atDraft = {};
+
+const atSel = (fid, name) => { const id = AT_OPT[fid]?.[name]; return id ? { id, text: String(name) } : null; };
+async function loadAtt() {
+  atAll = [];
+  try { if (!atTbl) atTbl = await bitable.base.getTableById(AT); } catch { atTbl = null; return; }
+  try {
+    let pageToken;
+    do {
+      const res = await atTbl.getRecords({ pageSize: 5000, pageToken });
+      for (const r of res.records || []) {
+        const f = r.fields || {};
+        const scores = AT_ITEMS.map(([id]) => num(f[id]));
+        atAll.push({ id: r.recordId, year: text(f[ATF.year]), q: text(f[ATF.q]), name: text(f[ATF.name]).trim(), emp: users(f[ATF.emp])[0] || null,
+          rater: users(f[ATF.rater])[0] || null, khIds: linkIds(f[ATF.kh]), example: text(f[ATF.example]), scores,
+          done: scores.every(s => s >= 1 && s <= 5) && (scores.every(s => s === 3) || !!text(f[ATF.example]).trim()) });
+      }
+      pageToken = res.hasMore ? res.pageToken : undefined;
+    } while (pageToken);
+  } catch { atAll = []; }
+}
+const atAvg = sc => sc.every(s => s >= 1) ? Math.round(sc.reduce((a, b) => a + b, 0) / sc.length * 100) / 100 : null;
+const sameP = (a, b) => (a.emp && b.emp && a.emp.id === b.emp.id) || (a.khId && b.khIds?.includes(a.khId));
+const atOf = (p, q) => atAll.find(r => r.year === year && r.q === q && ((p.emp && r.emp && r.emp.id === p.emp.id) || (p.khId && r.khIds.includes(p.khId))));
+/* 我要评的人：总表里能读到的（管理员）或季度目标 / 周记录里评价人是我的 */
+function mySubs() {
+  const me = person?.emp?.id; if (!me) return [];
+  const m = new Map();
+  const add = (emp, name, khId, dept) => { const k = emp?.id || khId || name; if (!k || (emp && emp.id === me)) return; if (!m.has(k)) m.set(k, { emp, name, khId, dept: dept || '' }); };
+  for (const p of (window.__khAll || []).filter(r => r.year === year && r.rater && r.rater.id === me)) add(p.emp, p.name, p.id, p.dept);
+  for (const r of qgAll) if (r.year === year && r.rater && r.rater.id === me) add(r.emp, r.name, r.khIds[0], '');
+  for (const w of wsAll) if (w.year === year && w.rater && w.rater.id === me) add(w.emp, w.name, w.khIds[0], w.dept);
+  return [...m.values()].sort((a, b) => (a.dept + a.name).localeCompare(b.dept + b.name, 'zh'));
+}
+const curQ = () => (+year === new Date().getFullYear() ? quarterOf(Date.now()) : (+year < new Date().getFullYear() ? 'Q4' : 'Q1'));
+/* 季度最后两周起到下季度，算「该评了」 */
+const attDue = q => { const end = qEnd(year, q); return Date.now() >= end - 14 * DAY; };
+const pendAtt = () => { const subs = mySubs(); let n = 0; for (const q of ['Q1', 'Q2', 'Q3', 'Q4']) if (attDue(q)) n += subs.filter(p => !atOf(p, q)?.done).length; return n; };
+
+function attHtml() {
+  const subs = mySubs();
+  if (!subs.length || !atTbl) return '';
+  if (!atQ) atQ = curQ();
+  const due = attDue(atQ), list = subs.map(p => ({ p, r: atOf(p, atQ) }));
+  const doneN = list.filter(x => x.r?.done).length;
+  let h = `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>🤝 季度态度评价 <span class="cnt">${doneN}/${subs.length}</span></div>
+    ${qChips(atQ, false, 'data-atq')}
+    <div class="hint">每季度末给每位下属评一次，5 项各 1–5 分，平均分就是这一季的态度分（B 分）。<b>打了 1、2、4、5 分时必须写典型事例</b>：时间＋做了什么＋结果。员工能看到自己的分数和事例。</div>
+    ${!due ? `<div class="hint" style="margin-top:4px">${atQ} 还没到季度末，现在评也可以，季度最后两周起会在「待我处理」上提醒。</div>` : ''}`;
+  for (const { p, r } of list) {
+    const key = (p.emp?.id || p.khId) + ':' + atQ, open = atOpen === key;
+    const avg = r ? atAvg(r.scores) : null;
+    h += `<div class="person-hd"><span><span class="av">${esc(p.name.slice(-2))}</span>${esc(p.name)}${p.dept ? ` <span class="hint">${esc(p.dept)}</span>` : ''}
+        ${r?.done ? `<span class="tag tg-green">态度分 ${avg.toFixed(2)}</span>` : r ? '<span class="tag tg-orange">未填完</span>' : due ? '<span class="tag tg-red">待评价</span>' : ''}</span>
+      <button class="link" data-atopen="${key}">${open ? '收起' : r?.done ? '查看/修改' : '评价'}</button></div>`;
+    if (open) {
+      const d = atDraft[key] || (atDraft[key] = { scores: r ? r.scores.slice() : [null, null, null, null, null], example: r?.example || '' });
+      const a = atAvg(d.scores);
+      h += `<div class="draft">${AT_ITEMS.map(([id, label], i) => `<div class="row" style="margin:4px 0"><span style="width:72px">${label}</span>
+          <span class="chips" style="margin:0">${[1, 2, 3, 4, 5].map(v => `<button class="${d.scores[i] === v ? 'on' : ''}" data-ats="${key}|${i}|${v}">${v}</button>`).join('')}</span></div>`).join('')}
+        <div class="f"><small>典型事例${d.scores.some(s => s && s !== 3) ? ' *' : '（全部 3 分时可不填）'}</small><textarea data-atex="${key}" placeholder="例如：3 月 10 日主动牵头整理签证材料，提前 5 天完成，避免 2 人逾期">${esc(d.example)}</textarea></div>
+        <div class="row" style="justify-content:space-between;margin-top:8px"><span>平均分：<b class="score">${a === null ? '—' : a.toFixed(2)}</b></span>
+          <span class="row"><button class="btn" data-atcancel>取消</button><button class="btn pri" data-atgo="${key}">${r ? '保存修改' : '提交评价'}</button></span></div></div>`;
+    }
+  }
+  return h + '</div>';
+}
+function bindAtt(V, rerender) {
+  V.querySelectorAll('[data-atq]').forEach(b => b.onclick = () => { atQ = b.dataset.atq; atOpen = null; rerender(); });
+  V.querySelectorAll('[data-atopen]').forEach(b => b.onclick = () => { atOpen = atOpen === b.dataset.atopen ? null : b.dataset.atopen; rerender(); });
+  V.querySelectorAll('[data-atcancel]').forEach(b => b.onclick = () => { delete atDraft[atOpen]; atOpen = null; rerender(); });
+  V.querySelectorAll('[data-ats]').forEach(b => b.onclick = () => { const [k, i, v] = b.dataset.ats.split('|'); atDraft[k].scores[+i] = +v; rerender(); });
+  V.querySelectorAll('[data-atex]').forEach(t => t.oninput = () => { atDraft[t.dataset.atex].example = t.value; });
+  V.querySelectorAll('[data-atgo]').forEach(b => b.onclick = async () => {
+    const key = b.dataset.atgo, d = atDraft[key], p = mySubs().find(x => (x.emp?.id || x.khId) + ':' + atQ === key);
+    if (!p) return;
+    if (d.scores.some(s => !s)) { toast('5 项都要打分', 'err'); return; }
+    if (d.scores.some(s => s !== 3) && !d.example.trim()) { toast('有 1、2、4、5 分的项，请写典型事例', 'err'); return; }
+    const f = { [ATF.example]: seg(d.example.trim()) };
+    AT_ITEMS.forEach(([id], i) => f[id] = d.scores[i]);
+    b.disabled = true;
+    try {
+      const r = atOf(p, atQ);
+      if (r) { if (typeof atTbl.setRecords === 'function') await atTbl.setRecords([{ recordId: r.id, fields: f }]); else await atTbl.setRecord(r.id, { fields: f }); }
+      else {
+        Object.assign(f, { [ATF.title]: seg(`${p.name} ${year} ${atQ}`), [ATF.name]: seg(p.name), [ATF.year]: atSel(ATF.year, year), [ATF.q]: atSel(ATF.q, atQ), [ATF.rater]: [{ id: person.emp.id }] });
+        if (p.emp) f[ATF.emp] = [{ id: p.emp.id }];
+        if (p.khId) f[ATF.kh] = { recordIds: [p.khId], tableId: T.KH };
+        for (const k of Object.keys(f)) if (f[k] === null) delete f[k];
+        await atTbl.addRecords([{ fields: f }]);
+      }
+      delete atDraft[key]; atOpen = null;
+      toast(`已保存 ${p.name} ${atQ} 态度评价，平均分 ${atAvg(d.scores).toFixed(2)}`, 'ok');
+      await loadAtt(); render();
+    } catch (e) { b.disabled = false; toast('保存失败：' + permHint(e), 'err', 0); }
+  });
+}
+/* 员工自己看 */
+function myAttHtml() {
+  const mine = atAll.filter(r => r.year === year && person && ((person.emp && r.emp && r.emp.id === person.emp.id) || r.khIds.includes(person.id)) && r.done)
+    .sort((a, b) => a.q.localeCompare(b.q));
+  if (!mine.length) return '';
+  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>🤝 我的季度态度评价</div>
+    ${mine.map(r => `<div class="goal g-blue"><div><span class="tag tg-grey">${esc(r.q)}</span><span class="tag tg-green">态度分 ${atAvg(r.scores).toFixed(2)}</span><span class="hint">评价人 ${esc(r.rater?.name || '')}</span></div>
+      <div class="m" style="margin-top:4px">${AT_ITEMS.map(([, l], i) => `${l} <b>${r.scores[i]}</b>`).join('　')}</div>
+      ${r.example ? `<div class="done">${esc(r.example)}</div>` : ''}</div>`).join('')}</div>`;
+}
+/* 人力看谁没评 */
+function hrAttHtml() {
+  if (!atTbl) return '';
+  const people = khRows.filter(p => !hrDept || p.dept === hrDept);
+  const miss = people.filter(p => !atAll.some(r => r.year === year && r.q === hrQ && r.done && ((p.emp && r.emp && r.emp.id === p.emp.id) || r.khIds.includes(p.id))));
+  const by = {}; for (const p of miss) { const k = p.rater?.name || '未设置评价人'; (by[k] = by[k] || []).push(p.name); }
+  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#eb2f96"></span>🤝 ${hrQ} 季度态度评价 <span class="cnt">未评 ${miss.length} / ${people.length}</span></div>
+    ${miss.length ? `<table class="tbl"><tr><th>评价人</th><th>人数</th><th>还没评的人</th></tr>${Object.entries(by).map(([k, arr]) => `<tr><td>${esc(k)}</td><td>${arr.length}</td><td>${esc(arr.join('、'))}</td></tr>`).join('')}</table>` : '<div class="empty">全部评完了 👍</div>'}</div>`;
+}
+
 /* ===== 部门年度目标（部门负责人） ===== */
 const DEPT_ALL = ['卢恩项目部', '萨卡项目部', '房建项目部', '机场道路桥梁项目部', '运营部', '电力', '人力资源部', '综合管理部', '财务管理部', '市场部合同组', '市场部销售组'];
 const ENTRY_OF = d => ['人力资源部', '综合管理部', '财务管理部'].includes(d) ? 'functional' : ['市场部合同组', '市场部销售组'].includes(d) ? 'market' : 'project';
@@ -1593,6 +1728,7 @@ function renderHr() {
         <div class="actions"><button class="btn" data-hr-cancel>取消</button><button class="btn warn" data-unlock-go="${r.id}">解锁并退回给员工</button></div></div>`
       : (r.result === '已核定' ? `<div class="hint" style="margin-top:6px">已核定（得分 ${r.score !== null ? r.score.toFixed(2) : '—'}），不能再解锁</div>` : `<div class="actions"><button class="link" data-unlock="${r.id}">解锁</button></div>`)}</div>`).join('')).join('') : '<div class="empty">暂无</div>'}</div>`;
   h += hrWeekHtml();
+  h += hrAttHtml();
   h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#2ea121"></span>👥 人员目录</div>
     <div class="hint">部门负责人填部门目标时，「负责人」「监督或支持人」从人员目录里选。有新员工入职、离职或调岗后，点一下同步（只同步姓名、人员、部门三项）。</div>
     <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="btnSyncDir">🔄 同步人员目录</button></div></div>`;
