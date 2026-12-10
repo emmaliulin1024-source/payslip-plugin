@@ -1913,7 +1913,7 @@ const DGF = { title: 'fldPq0sv5H', year: 'fld1NOltrL', dept: 'fldkXz3gxE', measu
   status: 'fldr54PXob', milestones: 'fldhO1sO2r', support: 'fldXZtLZGu', nature: 'fldOWTSutP', freq: 'fld8HvwbfA', entry: 'fldeIep0kX', category: 'fldjJfEoNz',
   belong: 'fldottVFL8', dim: 'fldF8o4yad', biz: 'fldC7TwXTa', amount: 'fld6Xvkz0N', currency: 'fldU2uOzAz', three: 'fldrUxf45U', stage: 'fld4VdWuPy',
   service: 'fldCWtatXD', dlType: 'fldMaYRpcg', reporter: 'fldLmGlvZn', review: 'fldHU3tSH2', reviewNote: 'fld7GW2OEz' };
-const DIR = { table: 'tblOtbpYM3ACXLeO', name: 'fldSe2olnd', user: 'fldb8FY9a0', dept: 'fldFljCNDn' };
+const DIR = { table: 'tblOtbpYM3ACXLeO', name: 'fldSe2olnd', user: 'fldb8FY9a0', dept: 'fldFljCNDn', manual: 'fldeVRdSfE' };
 const ROSTER = { table: 'tbl8LgVYdT3mjx6v', user: 'fldyWdryWf', depts: 'fldrYI2bkf' };
 
 let firstRendered = false, myDepts = [], dgDept = '', dgSub = 'form', dgForm = null, dgEditIdx = -1, dgList = [], directory = null, dgOptMap = null;
@@ -1950,7 +1950,7 @@ async function loadDirectory(force) {
     const out = []; let pageToken;
     do {
       const res = await t.getRecords({ pageSize: 5000, pageToken });
-      for (const r of res.records || []) { const u = users(r.fields[DIR.user])[0]; if (u) out.push({ rid: r.recordId, id: u.id, name: text(r.fields[DIR.name]).trim() || u.name, dept: text(r.fields[DIR.dept]).trim() }); }
+      for (const r of res.records || []) { const u = users(r.fields[DIR.user])[0]; if (u) out.push({ rid: r.recordId, id: u.id, name: text(r.fields[DIR.name]).trim() || u.name, dept: text(r.fields[DIR.dept]).trim(), manual: r.fields[DIR.manual] === true }); }
       pageToken = res.hasMore ? res.pageToken : undefined;
     } while (pageToken);
     directory = out;
@@ -2405,14 +2405,14 @@ async function syncDirectory(btn) {
     const dir = await loadDirectory(true), t = await bitable.base.getTableById(DIR.table);
     const have = new Map(dir.map(d => [d.id, d]));
     const add = [...people.values()].filter(p => !have.has(p.id)).map(p => ({ fields: { [DIR.name]: seg(p.name), [DIR.user]: [{ id: p.id }], [DIR.dept]: seg(p.dept) } }));
-    const upd = [...people.values()].filter(p => have.has(p.id) && (have.get(p.id).dept !== p.dept || have.get(p.id).name !== p.name))
+    const upd = [...people.values()].filter(p => have.has(p.id) && !have.get(p.id).manual && (have.get(p.id).dept !== p.dept || have.get(p.id).name !== p.name))
       .map(p => ({ recordId: have.get(p.id).rid, fields: { [DIR.name]: seg(p.name), [DIR.dept]: seg(p.dept) } }));
-    const del = dir.filter(d => !people.has(d.id)).map(d => d.rid);
+    const del = dir.filter(d => !people.has(d.id) && !d.manual).map(d => d.rid);   // 勾了「手动添加」的人（例如不在在职表里的领导）同步时保留
     for (let i = 0; i < add.length; i += 100) await t.addRecords(add.slice(i, i + 100));
     if (upd.length) { if (t.setRecords) await t.setRecords(upd); else for (const u of upd) await t.setRecord(u.recordId, { fields: u.fields }); }
     if (del.length) { if (t.deleteRecords) await t.deleteRecords(del); else for (const id of del) await t.deleteRecord(id); }
     await loadDirectory(true);
-    toast(`人员目录已同步：新增 ${add.length}，更新 ${upd.length}，移除 ${del.length}（共 ${people.size} 人）`, 'ok', 6000);
+    toast(`人员目录已同步：新增 ${add.length}，更新 ${upd.length}，移除 ${del.length}（在职表 ${people.size} 人，另保留手动添加 ${dir.filter(d => d.manual && !people.has(d.id)).length} 人）`, 'ok', 6000);
   } catch (e) { toast('同步失败：' + permHint(e), 'err', 0); }
   btn.disabled = false; btn.textContent = '🔄 同步人员目录';
 }
@@ -2575,7 +2575,7 @@ function renderHr() {
   h += hrMonthHtml();
   h += hoHtml();
   h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#2ea121"></span>👥 人员目录</div>
-    <div class="hint">部门负责人填部门目标时，「负责人」「监督或支持人」从人员目录里选。有新员工入职、离职或调岗后，点一下同步（只同步姓名、人员、部门三项）。</div>
+    <div class="hint">部门负责人填部门目标时，「负责人」「监督或支持人」从人员目录里选。有新员工入职、离职或调岗后，点一下同步（只同步姓名、人员、部门三项）。不在在职表里的人（例如崔经理），在「参数配置-人员目录」里手动加一行并勾选「手动添加」，同步时会保留。</div>
     <div class="actions" style="justify-content:flex-start"><button class="btn ghost" id="btnSyncDir">🔄 同步人员目录</button></div></div>`;
   if (hrReal) h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#8f959e"></span>🧪 测试日期（只给人力测试用）</div>
     <div class="hint">周目标要等到那一周开始才能勾选完成、写总结，周五起评价人才能打分；月度述职也按日期开放。上线前想提前测试，可以让插件按某一天运行。只影响你这台电脑上的插件，别人不受影响；测完记得恢复。</div>
