@@ -2319,8 +2319,8 @@ function bindDgRev() {
 const PASTE_MAP = { 目标名称: 'goalName', 年度目标: 'goalName', 目标: 'goalName', 工作内容: 'goalName', 衡量标准: 'measure', 目标值: 'measure', 考核标准: 'measure', 衡量标准或目标值: 'measure',
   子项目: 'belongTo', 项目: 'belongTo', 业务板块: 'belongTo', 板块: 'belongTo', 合同主体: 'belongTo', 归属: 'belongTo', 维度: 'dimension', 类别: 'dimension', 事项类型: 'dimension', 管理维度: 'dimension',
   里程碑: 'msNode', 节点: 'msNode', 工作计划: 'msNode', 关键节点: 'msNode', 时间: 'msDate', 完成时间: 'msDate', 计划时间: 'msDate', 时限: 'msDate', 完成时限: 'deadline',
-  负责人: 'msPerson', 责任人: 'responsible', 监督或支持人: 'supporters', 分类: 'category' };
-const PASTE_LABEL = { ignore: '忽略此列', goalName: '目标名称', measure: '衡量标准或目标值', belongTo: '归属', dimension: '维度或事项类型', msNode: '里程碑-节点', msDate: '里程碑-日期', msPerson: '里程碑-责任人', deadline: '完成时限', responsible: '负责人', supporters: '监督或支持人', category: '分类' };
+  负责人: 'msPerson', 责任人: 'responsible', 监督或支持人: 'supporters', 分类: 'category', 工作性质: 'workNature', 频率与截止规则: 'frequencyRule', 频率: 'frequencyRule' };
+const PASTE_LABEL = { ignore: '忽略此列', goalName: '目标名称', measure: '衡量标准或目标值', belongTo: '归属', dimension: '维度或事项类型', msNode: '里程碑-节点', msDate: '里程碑-日期', msPerson: '里程碑-责任人', deadline: '完成时限', responsible: '负责人', supporters: '监督或支持人', category: '分类', workNature: '工作性质', frequencyRule: '频率与截止规则' };
 let pasteRows = null, pasteCols = [];
 function parseLooseDate(s) {
   s = String(s || '').trim(); if (!s) return '';
@@ -2368,7 +2368,11 @@ function bindDgPaste(entry) {
         cur.goalName = v.goalName; cur.measure = v.measure || ''; cur.belongTo = cur.category === '管理目标' ? '部门管理' : (v.belongTo || '');
         cur.dimension = v.dimension || ''; cur.deadline = parseLooseDate(v.deadline);
         cur.responsible = findPeople(v.responsible || v.msPerson); cur.supporters = findPeople(v.supporters);
-        if (entry === 'functional' && cur.category === '业务目标') { cur.workNature = '一次性'; cur.deadlineType = '具体日期'; }
+        if (entry === 'functional' && cur.category === '业务目标') {
+          cur.workNature = v.workNature === '周期性' ? '周期性' : '一次性';
+          if (cur.workNature === '周期性') { cur.frequencyRule = v.frequencyRule || ''; cur.deadlineType = '按频率'; if (!cur.deadline) cur.deadline = `${year}-12-31`; }
+          else cur.deadlineType = '具体日期';
+        }
         items.push(cur);
       }
       if (cur && v.goalName && !v.msNode && v.msDate) { if (!cur.deadline) cur.deadline = parseLooseDate(v.msDate); }
