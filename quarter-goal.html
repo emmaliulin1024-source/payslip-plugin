@@ -409,6 +409,13 @@ async function pickPerson(ids) {
     const selfEmp = store.get('qg-admin-self');
     const self = me || (selfEmp && (khRows.find(r => r.emp && r.emp.id === selfEmp) || (mg.has(selfEmp) ? mgrPerson(mg.get(selfEmp)) : null))) || null;
     window.__selfRow = self;
+    if (self && !self.noRow) {
+      // 「我本人」在考核名单里（本身是被评价的人，例如人力专员）：按员工身份打开，不显示人员切换和人力管理
+      isAdmin = false; $('pickWrap').style.display = 'none'; $('adminNote').style.display = '';
+      $('adminNote').innerHTML = `已按 <b>${esc(self.name)}</b> 本人打开。<a href="#" id="resetSelf" style="color:#8f959e">不是你本人？重新设置</a>`;
+      $('resetSelf').onclick = ev => { ev.preventDefault(); store.set('qg-admin-self', null); window.__selfRow = null; pickPerson(window.__ids); };
+      person = self; afterPerson(); return;
+    }
     const isSelf = (id) => self && (self.emp?.id === id);
     $('pickWrap').style.display = '';
     $('person').innerHTML = (self ? '' : '<option value="">请选择你本人</option>') +
@@ -2321,7 +2328,54 @@ const PASTE_MAP = { 目标名称: 'goalName', 年度目标: 'goalName', 目标: 
   里程碑: 'msNode', 节点: 'msNode', 工作计划: 'msNode', 关键节点: 'msNode', 时间: 'msDate', 完成时间: 'msDate', 计划时间: 'msDate', 时限: 'msDate', 完成时限: 'deadline',
   负责人: 'msPerson', 责任人: 'responsible', 监督或支持人: 'supporters', 分类: 'category', 工作性质: 'workNature', 频率与截止规则: 'frequencyRule', 频率: 'frequencyRule' };
 const PASTE_LABEL = { ignore: '忽略此列', goalName: '目标名称', measure: '衡量标准或目标值', belongTo: '归属', dimension: '维度或事项类型', msNode: '里程碑-节点', msDate: '里程碑-日期', msPerson: '里程碑-责任人', deadline: '完成时限', responsible: '负责人', supporters: '监督或支持人', category: '分类', workNature: '工作性质', frequencyRule: '频率与截止规则' };
-let pasteRows = null, pasteCols = [];
+let pasteRows = null, pasteCols = [], pasteFileName = '';
+/* 上传文件识别：Excel 用 SheetJS，Word 用 mammoth（都从 CDN 按需加载），读出来的表格和粘贴走同一套识别 */
+const loadLib = (url, name) => window[name] ? Promise.resolve(window[name]) : new Promise((ok, no) => {
+  const sc = document.createElement('script'); sc.src = url; sc.onload = () => window[name] ? ok(window[name]) : no(new Error('加载失败')); sc.onerror = () => no(new Error('网络加载失败')); document.head.appendChild(sc);
+});
+const cellText = v => String(v ?? '').replace(/\r/g, '').split('\n').map(x => x.trim()).filter(Boolean).join('；');
+const isHeadRow = r => r.some(c => { const h = String(c || '').trim(); return h && (PASTE_MAP[h] === 'goalName' || /目标名称|年度目标|工作内容|工作目标/.test(h)); });
+async function readGoalFile(file) {
+  const buf = await file.arrayBuffer(), ext = file.name.split('.').pop().toLowerCase();
+  if (ext === 'docx') {
+    const mm = await loadLib('https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js', 'mammoth');
+    const { value: html } = await mm.convertToHtml({ arrayBuffer: buf });
+    const doc = new DOMParser().parseFromString(html, 'text/html'); let out = null, width = 0;
+    for (const tb of doc.querySelectorAll('table')) {
+      const grid = [], pend = [];   // pend[col] = { left, text }：向下合并的单元格
+      for (const tr of tb.querySelectorAll(':scope > tr, :scope > tbody > tr, :scope > thead > tr')) {
+        const row = []; let col = 0;
+        const fill = () => { while (pend[col] && pend[col].left > 0) { row[col] = ''; pend[col].left--; col++; } };
+        for (const td of tr.children) {
+          fill();
+          const t = cellText([...td.querySelectorAll('p,li')].map(x => x.textContent).join('\n') || td.textContent);
+          const cs = +td.getAttribute('colspan') || 1, rs = +td.getAttribute('rowspan') || 1;
+          for (let k = 0; k < cs; k++) { row[col] = k ? '' : t; if (rs > 1) pend[col] = { left: rs - 1 }; col++; }
+        }
+        fill(); grid.push(row);
+      }
+      if (!grid.length) continue;
+      if (!out) { if (isHeadRow(grid[0])) { out = grid; width = grid[0].length; } continue; }
+      if (grid[0].length !== width) continue;
+      out = out.concat(grid[0].join('|') === out[0].join('|') || isHeadRow(grid[0]) ? grid.slice(1) : grid);
+    }
+    if (!out) throw new Error('Word 里没找到带「目标名称 / 工作目标」表头的表格');
+    return out;
+  }
+  const X = await loadLib('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js', 'XLSX');
+  const wb = X.read(buf, { type: 'array', cellDates: true });
+  const rowsOf = n => X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, dateNF: 'yyyy-mm-dd', defval: '' }).map(r => r.map(cellText));
+  const name = wb.SheetNames.find(n => n === '目标填写') || wb.SheetNames.find(n => { const r = rowsOf(n); return r.length && isHeadRow(r[0]); }) || wb.SheetNames[0];
+  return rowsOf(name);
+}
+function setPasteGrid(grid) {
+  grid = grid.filter(r => r.some(c => String(c || '').trim()));
+  if (grid.length < 2) { toast('没读到目标：至少要有表头和一行数据', 'err', 0); return false; }
+  const head = grid[0].map(x => String(x || '').trim());
+  pasteCols = head.map(hd => ({ head: hd, map: PASTE_MAP[hd] || Object.entries(PASTE_MAP).find(([k]) => hd.includes(k))?.[1] || 'ignore' }));
+  pasteRows = grid.slice(1).map(r => head.map((_, i) => String(r[i] ?? '')));
+  renderDept(); return true;
+}
 function parseLooseDate(s) {
   s = String(s || '').trim(); if (!s) return '';
   if (/^(Q1|一季度|第一季度)$/.test(s)) return `${year}-03-31`; if (/^(Q2|二季度|第二季度|上半年)$/.test(s)) return `${year}-06-30`;
@@ -2334,7 +2388,11 @@ function parseLooseDate(s) {
 function dgPasteHtml() {
   let h = `<div class="card"><div class="sec-title"><span class="bar"></span>📋 从 Excel / Word 粘贴</div>
     <div class="hint">复制整张目标表（第一行是表头）粘贴到下面，系统会按表头自动对应列；对应不上的可以手动选。同一个目标下有多行里程碑时，目标名称那一列留空的行会自动归到上一个目标。</div>
-    <textarea id="pasteBox" style="min-height:120px;margin-top:8px" placeholder="在此粘贴…"></textarea>
+    <div class="row" style="margin-top:8px"><label class="btn ghost" style="cursor:pointer">📎 上传 Excel / Word 文件<input type="file" id="pasteFile" accept=".xlsx,.xls,.csv,.docx" style="display:none"></label>
+      <span class="hint">支持 .xlsx / .xls / .csv / .docx；Excel 优先读「目标填写」页，Word 读文档里的表格</span></div>
+    ${pasteFileName ? `<div class="hint" style="margin-top:4px;color:#245bdb">已读取：${esc(pasteFileName)}</div>` : ''}
+    <div class="hint" style="margin-top:8px">或者直接粘贴：</div>
+    <textarea id="pasteBox" style="min-height:120px;margin-top:4px" placeholder="在此粘贴…"></textarea>
     <div class="actions"><button class="btn" id="pasteParse">识别</button></div>`;
   if (pasteRows) {
     h += `<div class="grp">列对应（${pasteRows.length} 行数据）</div><div class="row">${pasteCols.map((c, i) => `<div class="f" style="margin:0"><small>${esc(c.head || '第' + (i + 1) + '列')}</small><select data-pc="${i}">${Object.entries(PASTE_LABEL).map(([k, l]) => `<option value="${k}" ${k === c.map ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`).join('')}</div>
@@ -2348,10 +2406,14 @@ function bindDgPaste(entry) {
     const raw = $('pasteBox').value.replace(/\r/g, '').split('\n').filter(l => l.trim());
     if (raw.length < 2) { toast('至少要有表头和一行数据', 'err'); return; }
     const split = l => l.includes('\t') ? l.split('\t') : l.split(/\s{2,}/);
-    const head = split(raw[0]).map(s => s.trim());
-    pasteCols = head.map(hd => ({ head: hd, map: PASTE_MAP[hd] || Object.entries(PASTE_MAP).find(([k]) => hd.includes(k))?.[1] || 'ignore' }));
-    pasteRows = raw.slice(1).map(split);
-    renderDept();
+    pasteFileName = ''; setPasteGrid(raw.map(split));
+  };
+  const pf = $('pasteFile'); if (pf) pf.onchange = async () => {
+    const file = pf.files[0]; if (!file) return;
+    toast('正在读取 ' + file.name + '…', 'info');
+    try { const grid = await readGoalFile(file); pasteFileName = file.name; if (setPasteGrid(grid)) toast(`已读取 ${file.name}，请核对列对应后点「导入到待提交清单」`, 'ok'); }
+    catch (e) { toast('读取失败：' + (e.message || e), 'err', 0); }
+    pf.value = '';
   };
   $('viewDept').querySelectorAll('[data-pc]').forEach(s => s.onchange = () => { pasteCols[+s.dataset.pc].map = s.value; });
   const go = $('pasteGo'); if (go) go.onclick = () => {
@@ -2382,7 +2444,7 @@ function bindDgPaste(entry) {
       }
     }
     for (const it of items) if (!it.deadline) { const ds = it.milestones.map(m => m.date).filter(Boolean).sort(); if (ds.length) it.deadline = ds[ds.length - 1]; }
-    dgList = dgList.concat(items); store.set(dgKey(), dgList); pasteRows = null; dgSub = 'list';
+    dgList = dgList.concat(items); store.set(dgKey(), dgList); pasteRows = null; pasteFileName = ''; dgSub = 'list';
     toast(`已导入 ${items.length} 条到清单${unknown.size ? `；人员目录里找不到：${[...unknown].join('、')}，请在清单里手动补选` : ''}。请逐条检查后提交。`, unknown.size ? 'info' : 'ok', 8000);
     renderDept();
   };
