@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026 年度绩效评价看板</title>
+<style>
+  :root { --bg: #f2f4f7; --card: #fff; --line: #e8eaed; --ink: #1f2329; --sub: #646a73; --mute: #8f959e;
+    --blue: #3370ff; --gold: #f5a623; --gold-bg: #fff4d6; --green: #2ea121; --green-bg: #e8f8e4; --red: #d83931; --red-bg: #fdeceb; --orange: #ff8800; --purple: #7f3bf5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 13px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { padding: 12px; max-width: 1400px; margin: 0 auto; }
+  .card { background: var(--card); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; box-shadow: 0 1px 2px rgba(31,35,41,.04); }
+  h2 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2 .cnt { font-size: 12px; font-weight: 500; color: var(--sub); background: #f0f1f2; border-radius: 10px; padding: 0 8px; }
+  .hint { color: var(--mute); font-size: 12px; }
+  .empty { color: var(--mute); text-align: center; padding: 24px 0; }
+  /* 顶部 */
+  .hero { background: linear-gradient(120deg, #3370ff, #6b5cff); color: #fff; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+  .hero .ttl { flex: 1 1 260px; }
+  .hero .ttl b { font-size: 18px; display: block; }
+  .hero .ttl span { opacity: .85; font-size: 12px; }
+  .hero .box { background: rgba(255,255,255,.16); border-radius: 10px; padding: 8px 14px; text-align: center; min-width: 96px; }
+  .hero .box b { font-size: 24px; display: block; line-height: 1.2; }
+  .hero .box small { opacity: .85; }
+  .hero .box.warn { background: #fff; color: var(--red); }
+  .prog { flex: 1 1 240px; }
+  .prog .bar { height: 10px; background: rgba(255,255,255,.25); border-radius: 6px; overflow: hidden; margin-top: 6px; }
+  .prog .bar i { display: block; height: 100%; background: #fff; border-radius: 6px; }
+  /* 等级颜色 */
+  .gAAA { background: #fff1c2; color: #a36a00; border-color: #f5c84c; }
+  .gAA { background: var(--green-bg); color: #1d7a14; border-color: #9fdc93; }
+  .gA { background: #e1eaff; color: #245bdb; border-color: #a8c1ff; }
+  .gB { background: #fff0e0; color: #c25e00; border-color: #ffc994; }
+  .gC { background: var(--red-bg); color: var(--red); border-color: #f5a8a3; }
+  .gN { background: #f0f1f2; color: var(--mute); border-color: #dee0e3; }
+  .fill-AAA { background: #f5c84c; } .fill-AA { background: #4cbd3f; } .fill-A { background: #3370ff; } .fill-B { background: #ff9f40; } .fill-C { background: #e5544b; } .fill-N { background: #dee0e3; }
+  .badge { display: inline-block; border: 1px solid; border-radius: 6px; padding: 0 7px; font-weight: 700; font-size: 12px; line-height: 20px; }
+  /* 分布 */
+  .dist { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+  .stack { display: flex; height: 26px; border-radius: 7px; overflow: hidden; margin: 6px 0; }
+  .stack > span { display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 12px; min-width: 0; }
+  .stack > span.fill-N { color: var(--sub); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--sub); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+  /* 定级组 */
+  .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+  .grpc { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; transition: .15s; }
+  .grpc:hover { border-color: var(--blue); }
+  .grpc.on { border-color: var(--blue); box-shadow: 0 0 0 2px #d6e2ff; }
+  .grpc .n { font-weight: 700; }
+  .grpc .row { display: flex; justify-content: space-between; color: var(--sub); font-size: 12px; margin-top: 4px; }
+  .grpc .row b { color: var(--ink); font-size: 16px; }
+  .mini { height: 6px; background: #f0f1f2; border-radius: 4px; overflow: hidden; margin-top: 6px; }
+  .mini i { display: block; height: 100%; background: var(--blue); }
+  /* 重点 */
+  .hl { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .hl .box { border-radius: 10px; padding: 10px 12px; }
+  .hl .gold { background: var(--gold-bg); }
+  .hl .warn { background: var(--red-bg); }
+  .hl .adj { background: #f2ecff; }
+  .hl b.t { display: block; margin-bottom: 6px; }
+  .chip { display: inline-block; background: #fff; border-radius: 12px; padding: 1px 9px; margin: 0 6px 6px 0; font-size: 12px; cursor: pointer; border: 1px solid transparent; }
+  .chip:hover { border-color: var(--blue); }
+  .chip small { color: var(--mute); }
+  /* 筛选 */
+  .bar2 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .seg button { border: 1px solid var(--line); background: #fff; border-radius: 16px; padding: 3px 12px; margin: 0 6px 6px 0; cursor: pointer; font-size: 12px; color: var(--ink); }
+  .seg button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  input[type=search], select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-size: 13px; background: #fff; }
+  /* 人员卡 */
+  .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .pc { background: var(--card); border-radius: 12px; padding: 12px 14px; border: 1px solid var(--line); position: relative; }
+  .pc.attn { border-color: #f5a8a3; }
+  .pc .hd { display: flex; align-items: flex-start; gap: 10px; }
+  .pc .rank { min-width: 34px; height: 34px; border-radius: 50%; background: #f0f1f2; display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--sub); font-size: 12px; }
+  .pc .rank.r1 { background: #fff1c2; color: #a36a00; } .pc .rank.r2 { background: #eef0f3; color: #5b6270; } .pc .rank.r3 { background: #ffe8d6; color: #b35a18; }
+  .pc .who { flex: 1; min-width: 0; }
+  .pc .who b { font-size: 15px; }
+  .pc .who .sub { color: var(--sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pc .total { text-align: right; }
+  .pc .total b { font-size: 26px; line-height: 1; display: block; }
+  .pc .total small { color: var(--mute); font-size: 11px; }
+  .scores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 8px; }
+  .sc { border-radius: 9px; padding: 6px 8px; background: #f5f6f7; position: relative; }
+  .sc small { display: block; color: var(--sub); font-size: 11px; }
+  .sc b { font-size: 18px; }
+  .sc.hi { background: var(--green-bg); } .sc.hi b { color: #1d7a14; }
+  .sc.lo { background: var(--red-bg); } .sc.lo b { color: var(--red); }
+  .sc.na b { color: #bbbfc4; font-size: 15px; }
+  .sc.max { background: linear-gradient(135deg, #ffe08a, #ffc23d); box-shadow: 0 0 0 2px #ffd666 inset; }
+  .sc.max b { color: #7a4b00; }
+  .sc.max::after { content: '★ 满分'; position: absolute; top: 4px; right: 6px; font-size: 10px; font-weight: 700; color: #7a4b00; }
+  .grades { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--sub); }
+  .delta { font-weight: 700; } .up { color: var(--green); } .down { color: var(--red); }
+  .tag { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 11px; line-height: 18px; }
+  .tg-red { background: var(--red-bg); color: var(--red); } .tg-purple { background: #f2ecff; color: var(--purple); } .tg-grey { background: #f0f1f2; color: var(--sub); }
+  .why { margin-top: 8px; font-size: 12px; color: var(--sub); background: #f7f8fa; border-radius: 8px; padding: 6px 8px; }
+  .why .attn { color: var(--red); font-weight: 600; }
+  .more { margin-top: 6px; }
+  .more summary { cursor: pointer; color: var(--blue); font-size: 12px; }
+  .more div { font-size: 12px; color: var(--sub); margin-top: 4px; }
+  /* 未填完 */
+  .miss { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+  .mc { border: 1px dashed #dee0e3; border-radius: 10px; padding: 8px 10px; background: #fafbfc; }
+  .mc b { font-size: 13px; } .mc .sub { color: var(--mute); font-size: 12px; }
+  .mc .tags { margin-top: 4px; }
+  .mc .tags span { display: inline-block; background: #fff; border: 1px solid #eceef0; color: var(--sub); border-radius: 4px; font-size: 11px; padding: 0 5px; margin: 0 4px 4px 0; }
+  .sumtags span { display: inline-block; background: #fff4e5; color: #b25e00; border-radius: 12px; padding: 1px 9px; font-size: 12px; margin: 0 6px 6px 0; }
+  details.sec > summary { cursor: pointer; list-style: none; }
+  details.sec > summary::-webkit-details-marker { display: none; }
+  #err { display: none; background: var(--red-bg); color: var(--red); }
+  .tabs { display: flex; gap: 6px; background: #fff; border-radius: 12px; padding: 6px; margin-bottom: 12px; }
+  .tabs button { flex: 1; border: 0; background: transparent; padding: 9px 6px; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--sub); cursor: pointer; }
+  .tabs button.on { background: var(--ink); color: #fff; }
+  .cal { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
+  .cal .line { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; margin-bottom: 6px; }
+  .cal .who2 { min-width: 34px; font-weight: 700; color: var(--purple); }
+  .cal .who2.z { color: #b25e00; }
+  .cal .txt { color: var(--ink); white-space: pre-wrap; }
+  .cal .none { color: #bbbfc4; }
+  .edit { background: #f7f8fa; border-radius: 9px; padding: 8px; margin-top: 4px; }
+  .edit .gpick button { border: 1px solid; border-radius: 6px; padding: 2px 10px; margin: 0 5px 5px 0; font-weight: 700; cursor: pointer; opacity: .55; }
+  .edit .gpick button.on { opacity: 1; box-shadow: 0 0 0 2px #1f2329; }
+  .edit textarea { width: 100%; min-height: 54px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; resize: vertical; }
+  .edit .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; align-items: center; }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 5px 14px; cursor: pointer; font-size: 12px; }
+  .btn.pri { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn.warn { background: #fff4e5; border-color: #ffc994; color: #b25e00; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #1f2329; color: #fff; padding: 8px 16px; border-radius: 8px; font-size: 13px; z-index: 9; }
+  .toast.err { background: var(--red); }
+  /* 部门负责人 */
+  .dh { background: var(--card); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; border: 1px solid var(--line); }
+  .dh .top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .dh .top b.nm { font-size: 16px; }
+  .dh .kpi { margin-left: auto; display: flex; gap: 10px; }
+  .dh .kpi div { text-align: center; background: #f5f6f7; border-radius: 8px; padding: 4px 10px; min-width: 70px; }
+  .dh .kpi b { display: block; font-size: 18px; } .dh .kpi small { color: var(--mute); font-size: 11px; }
+  .goals { margin-top: 10px; display: grid; gap: 6px; }
+  .gl { display: grid; grid-template-columns: 1fr 90px; gap: 10px; align-items: center; background: #fafbfc; border-radius: 8px; padding: 6px 10px; }
+  .gl .c { font-size: 12px; } .gl .c b { font-weight: 600; } .gl .r { font-size: 12px; color: var(--sub); margin-top: 2px; }
+  .gl .pct b { font-size: 14px; } .gl .pct .mini { margin-top: 3px; }
+  .gl.full { background: var(--gold-bg); } .gl.full .pct b { color: #a36a00; }
+  .gl.low .pct b { color: var(--red); }
+  .gl .t2 { display: inline-block; font-size: 11px; border-radius: 4px; padding: 0 5px; margin-right: 4px; background: #e1eaff; color: #245bdb; }
+  .gl .t2.m { background: #f2ecff; color: var(--purple); }
+  .stp { display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px; margin-top: 8px; }
+  .stp span { border-radius: 10px; padding: 1px 9px; background: #f0f1f2; color: var(--sub); }
+  .stp span.ok { background: var(--green-bg); color: #1d7a14; }
+  .lock { text-align: center; padding: 60px 20px; }
+  .lock b { font-size: 18px; display: block; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card" id="err"></div>
+  <div id="app"><div class="card"><div class="empty">正在读取 2026 年度绩效评价数据…</div></div></div>
+</div>
+<script type="module">
+/* 2026 年度绩效评价看板（公司领导校准用）
+   只读取「01-员工年度考核」里「人力/领导汇总」视图显示的 18 个字段，其他字段一律不读。 */
+const TABLE = 'tbl3Q7booeTJbvc0';
+const F = { no: 'fldLUmLyJx', name: 'fldcI3JABl', dept: 'fld713P4lZ', post: 'fld4VycOvV', join: 'fld3NeT5Kg', grp: 'fld5CfMPS4', state: 'fld3zIJyw0',
+  a: 'fldeU2RVFD', b: 'fldiKjzSFl', c: 'fldqi0EBBV', total: 'fldpyF96HA', sug: 'fldPAoFMM8', why: 'fldmCY671S', cal: 'fldxnyuKbE', calWhy: 'fldWpsMNF7',
+  fin: 'fldbvQevOP', finWhy: 'fldEQgrrFb', left: 'fldsPnbKS5' };
+const GRADES = ['AAA', 'AA', 'A', 'B', 'C'];
+const F_CUI = { grade: 'fldO3XDlLn', note: 'fldiOlXoc9' };          // 崔总建议等级、崔总意见（文本）
+const FIN_OPT = { AAA: 'optYH2fhLM', AA: 'optl3lIfAV', A: 'optz0F77wY', B: 'optJOzeXRK', C: 'optKwI3fLA' };   // 「最终等级」选项
+const TABLE2 = 'tbl55AV5fU8bKHiP';                                    // 02-部门负责人年度目标（字段按名字找）
+/* 只有这几个人能用这个插件：张总定最终等级，崔总写意见，人力只看 */
+const ALLOW = { 张联利: 'zhang', 崔季: 'cui', 刘琳: 'hr', 崔瑞雪: 'hr' };
+const KNOWN = { ou_33f1de805664339e85fc90adff5d9f1c: '张联利', ou_a6f25ec67a7aaf8d676812cef3ea3218: '崔季', ou_a6fd09bd719d7eb0ee8d45a55eaa926a: '刘琳', ou_0dd96e6d1c38c3f3060daf83d650d4de: '崔瑞雪' };
+const ROLE_TXT = { zhang: '张总：可写意见并确定最终等级', cui: '崔总：可写意见和建议等级', hr: '人力：只看' };
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function text(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return v.map(x => (x && typeof x === 'object') ? (x.text ?? x.name ?? (Array.isArray(x.value) ? text(x.value) : x.value) ?? '') : String(x ?? '')).join('');
+  if (typeof v === 'object') return String(v.text ?? v.name ?? (Array.isArray(v.value) ? text(v.value) : v.value) ?? '');
+  return String(v);
+}
+function num(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') return v;
+  if (Array.isArray(v)) { for (const x of v) { const n = num(x && typeof x === 'object' ? (x.value ?? x.text) : x); if (n !== null) return n; } return null; }
+  if (typeof v === 'object') return num(v.value ?? v.text);
+  const n = Number(v); return Number.isFinite(n) ? n : null;
+}
+const users = v => Array.isArray(v) ? v.filter(u => u && typeof u === 'object') : (v && typeof v === 'object' ? [v] : []);
+const f2 = n => n === null || n === undefined ? '—' : Number(n).toFixed(2);
+const fmtDate = ts => { if (!ts) return ''; const d = new Date(ts); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
+
+let people = [], left = null, bitable = null, t1 = null, t2 = null, me = { name: '', role: '' }, heads = [], m2 = {}, t2err = '';
+const ui = { tab: 'emp', grp: '', view: 'done', q: '', sort: 'total' };
+const drafts = {};   // 还没保存的输入：recordId → {grade, note, score}
+function toast(msg, err) { const d = document.createElement('div'); d.className = 'toast' + (err ? ' err' : ''); d.textContent = msg; document.body.appendChild(d); setTimeout(() => d.remove(), err ? 6000 : 2500); }
+const seg = s => s ? [{ type: 'text', text: String(s) }] : null;
+
+async function readAll(t) {
+  const out = []; let pageToken;
+  do { const res = await t.getRecords({ pageSize: 5000, pageToken }); out.push(...(res.records || [])); pageToken = res.hasMore ? res.pageToken : undefined; } while (pageToken);
+  return out;
+}
+/* 02 表：字段按名字取 */
+const v2 = (f, name) => m2[name] ? f[m2[name].id] : undefined;
+const pct = v => { const n = num(v); return n === null ? null : n <= 1.5 ? Math.round(n * 1000) / 10 : n; };
+function parseHead(r) {
+  const f = r.fields || {}, goals = [];
+  for (let i = 1; i <= 30; i++) {
+    if (!m2[`目标${i}内容`]) break;
+    const c = text(v2(f, `目标${i}内容`)).trim(); if (!c) continue;
+    goals.push({ i, content: c, result: text(v2(f, `目标${i}完成情况`)).trim(), rate: pct(v2(f, `目标${i}完成度`)) });
+  }
+  const skip = text(v2(f, '跳过崔总')).trim();
+  return { id: r.recordId, name: users(v2(f, '负责人')).map(u => u.name).join('、') || text(v2(f, '负责人（原文本）')).trim(), dept: text(v2(f, '部门')).trim(), code: text(v2(f, '负责人编号')).trim(),
+    goals, state: text(v2(f, '评价状态')).trim(), selfDone: !!v2(f, '自评提交'), selfScore: num(v2(f, '自评得分')),
+    cuiScore: num(v2(f, '崔总评分')), cuiNote: text(v2(f, '崔总评语')).trim(), cuiDone: !!v2(f, '崔总提交'), skipCui: !!skip && !/^(否|不跳过|no)$/i.test(skip),
+    zScore: num(v2(f, '公司领导评分')), fin: text(v2(f, '最终等级')).trim(), zNote: text(v2(f, '公司领导意见')).trim(), zDone: !!v2(f, '公司领导提交') };
+}
+function cell2(name, v) {   // 按 02 表字段类型组装写入值
+  const m = m2[name]; if (!m) throw new Error(`「02-部门负责人年度目标」里找不到字段「${name}」`);
+  if (m.type === 1) return v ? seg(v) : null;
+  if (m.type === 2) return v === '' || v === null || v === undefined ? null : Number(v);
+  if (m.type === 7) return !!v;
+  if (m.type === 3) { if (!v) return null; const o = (m.property?.options || []).find(o => o.name === v); if (!o) throw new Error(`「${name}」里没有选项「${v}」`); return { id: o.id, text: o.name }; }
+  return v;
+}
+async function save(t, recordId, fields) {
+  for (const k of Object.keys(fields)) if (fields[k] === undefined) delete fields[k];
+  if (typeof t.setRecords === 'function') await t.setRecords([{ recordId, fields }]); else await t.setRecord(recordId, { fields });
+}
+const permHint = e => { const m = e?.message || String(e); return /permission|权限|403/i.test(m) ? '没有修改权限，请联系人力在高级权限里开通' : m; };
+async function init() {
+  try {
+    bitable = window.__BITABLE_MOCK__ || (await import('https://esm.sh/@lark-base-open/js-sdk@0.3.5')).bitable;
+    const ids = new Set();
+    try { const u = await bitable.bridge.getUserId(); if (u) ids.add(u); } catch {}
+    try { if (bitable.bridge.getBaseUserId) { const u = await bitable.bridge.getBaseUserId(); if (u) ids.add(u); } } catch {}
+    t1 = await bitable.base.getTableById(TABLE);
+    const recs = await readAll(t1);
+    // 认人：先看已知 ID，再从表里的人员字段对上名字
+    const nameById = { ...KNOWN };
+    recs.forEach(r => users(r.fields?.[F.name]).forEach(u => { if (u.id && u.name) nameById[u.id] = nameById[u.id] || u.name; }));
+    try { t2 = await bitable.base.getTableById(TABLE2); } catch { t2 = null; }
+    let recs2 = [];
+    if (t2) try {
+      (await t2.getFieldMetaList()).forEach(m => { m2[m.name] = m; });
+      recs2 = await readAll(t2);
+      recs2.forEach(r => Object.values(r.fields || {}).forEach(v => users(v).forEach(u => { if (u.id && u.name) nameById[u.id] = nameById[u.id] || u.name; })));
+    } catch (e) { t2err = e?.message || String(e); }
+    const myId = [...ids].find(i => nameById[i] && ALLOW[nameById[i]]);
+    me = myId ? { name: nameById[myId], role: ALLOW[nameById[myId]] } : { name: '', role: '' };
+    if (!me.role) {
+      $('app').innerHTML = `<div class="card lock"><b>🔒 这个看板只限公司领导和人力使用</b><div class="hint">如果你应该有权限，请把下面这串编号发给人力：<br>${esc([...ids].join(' / ') || '（没有读到你的账号）')}</div></div>`;
+      return;
+    }
+    heads = recs2.map(parseHead).filter(h => h.name || h.dept);
+    people = recs.map(r => {
+      const f = r.fields || {}, why = text(f[F.why]).trim(), sug = text(f[F.sug]).trim();
+      const p = { id: r.recordId, no: text(f[F.no]).trim(), name: users(f[F.name]).map(u => u.name || '').join('、') || text(f[F.no]), dept: text(f[F.dept]), post: text(f[F.post]),
+        join: num(f[F.join]), grp: text(f[F.grp]) || '未分组', state: text(f[F.state]), a: num(f[F.a]), b: num(f[F.b]), c: num(f[F.c]), total: num(f[F.total]),
+        sug, why, cal: num(f[F.cal]), calWhy: text(f[F.calWhy]).trim(), fin: text(f[F.fin]).trim(), finWhy: text(f[F.finWhy]).trim(),
+        cuiGrade: text(f[F_CUI.grade]).trim(), cuiNote: text(f[F_CUI.note]).trim() };
+      p.done = !!sug;
+      p.attn = why.includes('【需关注】');
+      p.maxItems = [['A 周目标', p.a], ['B 态度', p.b], ['C 年度目标', p.c]].filter(([, v]) => v !== null && v >= 4.995).map(([k]) => k);
+      p.adjusted = !!p.fin && !!p.sug && p.fin !== p.sug;
+      p.missing = !p.done ? (why.split('：').slice(1).join('：') || why).split(/[；;]/).map(s => s.trim()).filter(Boolean) : [];
+      const l = num(f[F.left]); if (l !== null) left = l;
+      return p;
+    }).filter(p => p.no || p.name);
+    // 组内排名：只在已出等级、且不是入职未满半年的人里按综合得分排（和系统建议一致）
+    const byGrp = {};
+    people.filter(p => p.done && !p.why.includes('入职未满半年')).forEach(p => (byGrp[p.grp] = byGrp[p.grp] || []).push(p));
+    Object.values(byGrp).forEach(arr => { arr.sort((x, y) => (y.total ?? 0) - (x.total ?? 0)); arr.forEach((p, i) => { p.rank = i + 1; p.rankOf = arr.length; }); });
+    render();
+  } catch (e) {
+    $('app').innerHTML = '';
+    const el = $('err'); el.style.display = ''; el.textContent = '读取失败：' + (e?.message || e) + '。请确认你有「01-员工年度考核」的查看权限。';
+  }
+}
+
+function gradeBadge(g, label) { const k = GRADES.includes(g) ? g : 'N'; return `<span class="badge g${k}">${label ? esc(label) + ' ' : ''}${esc(g || '待定')}</span>`; }
+function stackHtml(list, key) {
+  const n = list.length || 1, counts = GRADES.map(g => [g, list.filter(p => p[key] === g).length]), none = list.filter(p => !GRADES.includes(p[key])).length;
+  return `<div class="stack">${counts.filter(([, c]) => c).map(([g, c]) => `<span class="fill-${g}" style="width:${c / n * 100}%" title="${g}：${c} 人">${c / n > 0.05 ? `${g} ${c}` : ''}</span>`).join('')}${none ? `<span class="fill-N" style="width:${none / n * 100}%" title="未定：${none} 人">${none / n > 0.08 ? `未定 ${none}` : ''}</span>` : ''}</div>
+    <div class="legend">${counts.map(([g, c]) => `<span><i class="fill-${g}"></i>${g} ${c}</span>`).join('')}<span><i class="fill-N"></i>未定 ${none}</span></div>`;
+}
+function scoreTile(label, v, isC) {
+  if (v === null || (v === 0)) return `<div class="sc na"><small>${label}</small><b>—</b>${isC ? '<small>职能部门不考核或未填</small>' : ''}</div>`;
+  const cls = v >= 4.995 ? 'max' : v >= 4.5 ? 'hi' : v < 3 ? 'lo' : '';
+  return `<div class="sc ${cls}"><small>${label}</small><b>${f2(v)}</b></div>`;
+}
+function whyHtml(s) {
+  const i = s.indexOf('【需关注】');
+  return i < 0 ? esc(s) : esc(s.slice(0, i)) + `<span class="attn">${esc(s.slice(i))}</span>`;
+}
+function personCard(p) {
+  const d = p.cal !== null && p.total !== null ? Math.round((p.cal - p.total) * 100) / 100 : null;
+  const rk = p.rank ? `<div class="rank r${p.rank <= 3 ? p.rank : 0}" title="已出等级的 ${p.rankOf} 人中排第 ${p.rank}">#${p.rank}</div>` : '';
+  return `<div class="pc ${p.attn ? 'attn' : ''}" id="p-${esc(p.id)}">
+    <div class="hd">${rk}<div class="who"><b>${esc(p.name)}</b> ${p.attn ? '<span class="tag tg-red">需关注</span>' : ''}${p.adjusted ? '<span class="tag tg-purple">校准已调整</span>' : ''}
+      <div class="sub">${esc(p.dept)} · ${esc(p.post)}</div><div class="sub">${esc(p.no)}${p.join ? ' · 入职 ' + fmtDate(p.join) : ''}${p.rank ? ` · 已评 ${p.rankOf} 人中第 ${p.rank}` : p.done ? ' · 入职未满半年，不排名' : ''}</div></div>
+      <div class="total"><b>${f2(p.total)}</b><small>综合得分</small></div></div>
+    <div class="scores">${scoreTile('A 周目标', p.a)}${scoreTile('B 态度', p.b)}${scoreTile('C 年度目标', p.c, true)}</div>
+    <div class="grades">${gradeBadge(p.sug, '建议')}<span>→</span>${gradeBadge(p.fin, '最终')}
+      ${p.cal !== null ? `<span style="margin-left:auto">校准参考分 <b>${f2(p.cal)}</b> ${d !== null && d !== 0 ? `<span class="delta ${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d.toFixed(2)}</span>` : ''}</span>` : ''}</div>
+    ${p.why ? `<div class="why">${whyHtml(p.why)}</div>` : ''}
+    ${p.done ? calHtml(p) : ''}
+    ${p.calWhy || p.finWhy ? `<details class="more"><summary>校准参考说明${p.finWhy ? ' / 校准说明' : ''}</summary>${p.calWhy ? `<div>${esc(p.calWhy)}</div>` : ''}${p.finWhy ? `<div><b>校准说明：</b>${esc(p.finWhy)}</div>` : ''}</details>` : ''}
+  </div>`;
+}
+
+/* 领导校准：崔总写意见和建议等级，张总写意见（校准说明）并确定最终等级 */
+function gpick(key, cur) { return `<div class="gpick">${GRADES.map(g => `<button class="g${g} ${cur === g ? 'on' : ''}" data-gp="${key}|${g}">${g}</button>`).join('')}</div>`; }
+function calHtml(p) {
+  const d = drafts[p.id] || {};
+  let h = `<div class="cal">
+    <div class="line"><span class="who2">崔总</span><span>${p.cuiGrade ? gradeBadge(p.cuiGrade, '建议') + ' ' : ''}${p.cuiNote ? `<span class="txt">${esc(p.cuiNote)}</span>` : (!p.cuiGrade ? '<span class="none">还没有写意见</span>' : '')}</span></div>
+    <div class="line"><span class="who2 z">张总</span><span>${p.fin ? gradeBadge(p.fin, '最终') + ' ' : ''}${p.finWhy ? `<span class="txt">${esc(p.finWhy)}</span>` : (!p.fin ? '<span class="none">还没有确定最终等级</span>' : '')}</span></div>`;
+  if (me.role === 'cui') {
+    const g = d.grade ?? p.cuiGrade, n = d.note ?? p.cuiNote;
+    h += `<div class="edit">${gpick(p.id, g)}<textarea data-note="${esc(p.id)}" placeholder="崔总意见（选填）">${esc(n)}</textarea>
+      <div class="acts"><button class="btn pri" data-save="${esc(p.id)}">保存我的意见</button></div></div>`;
+  } else if (me.role === 'zhang') {
+    const g = d.grade ?? p.fin, n = d.note ?? p.finWhy;
+    h += `<div class="edit">${gpick(p.id, g)}<textarea data-note="${esc(p.id)}" placeholder="张总意见（会写进「校准说明」，选填）">${esc(n)}</textarea>
+      <div class="acts">${p.sug && g !== p.sug ? `<button class="btn" data-pick="${esc(p.id)}|${esc(p.sug)}">按系统建议 ${esc(p.sug)}</button>` : ''}<button class="btn pri" data-save="${esc(p.id)}">确定最终等级</button></div></div>`;
+  }
+  return h + '</div>';
+}
+async function saveCal(id, btn) {
+  const p = people.find(x => x.id === id), d = drafts[id] || {};
+  const g = me.role === 'cui' ? (d.grade ?? p.cuiGrade) : (d.grade ?? p.fin), n = (me.role === 'cui' ? (d.note ?? p.cuiNote) : (d.note ?? p.finWhy)).trim();
+  if (me.role === 'zhang' && !g) { toast('请先点选最终等级', true); return; }
+  if (me.role === 'zhang' && g !== p.sug && !n) { toast(`最终等级和系统建议（${p.sug}）不一样，请写一下原因`, true); return; }
+  const fields = me.role === 'cui' ? { [F_CUI.grade]: seg(g), [F_CUI.note]: seg(n) } : { [F.fin]: { id: FIN_OPT[g], text: g }, [F.finWhy]: seg(n) };
+  btn.disabled = true;
+  try {
+    await save(t1, id, fields);
+    if (me.role === 'cui') { p.cuiGrade = g || ''; p.cuiNote = n; } else { p.fin = g; p.finWhy = n; p.adjusted = !!p.sug && p.fin !== p.sug; }
+    delete drafts[id]; toast('已保存'); render();
+  } catch (e) { btn.disabled = false; toast('保存失败：' + permHint(e), true); }
+}
+async function bulkSug(btn) {
+  const list = people.filter(p => p.done && !p.fin && FIN_OPT[p.sug]);
+  if (!list.length) { toast('没有需要处理的人'); return; }
+  if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = `确认把 ${list.length} 人的最终等级定为系统建议？再点一次`; setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ''; render(); } }, 5000); return; }
+  btn.disabled = true;
+  try {
+    const recs = list.map(p => ({ recordId: p.id, fields: { [F.fin]: { id: FIN_OPT[p.sug], text: p.sug } } }));
+    if (typeof t1.setRecords === 'function') { for (let i = 0; i < recs.length; i += 100) await t1.setRecords(recs.slice(i, i + 100)); } else for (const r of recs) await t1.setRecord(r.recordId, { fields: r.fields });
+    list.forEach(p => { p.fin = p.sug; p.adjusted = false; }); toast(`已为 ${list.length} 人确定最终等级`); render();
+  } catch (e) { btn.disabled = false; toast('保存失败：' + permHint(e), true); }
+}
+
+/* ---- 部门负责人年度目标 ---- */
+function headCard(hd) {
+  const rates = hd.goals.map(g => g.rate).filter(r => r !== null), avg = rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null;
+  const full = hd.goals.filter(g => g.rate !== null && g.rate >= 100).length, d = drafts['h-' + hd.id] || {};
+  const steps = [['自评', hd.selfDone], ...(hd.skipCui ? [] : [['崔总评价', hd.cuiDone]]), ['张总评价', hd.zDone]];
+  let h = `<div class="dh" id="h-${esc(hd.id)}"><div class="top"><b class="nm">${esc(hd.name)}</b><span class="tag tg-grey">${esc(hd.dept)}</span>${hd.state ? `<span class="tag tg-purple">${esc(hd.state)}</span>` : ''}
+      <div class="kpi"><div><b>${hd.goals.length}</b><small>目标条数</small></div><div><b>${avg === null ? '—' : Math.round(avg) + '%'}</b><small>平均完成度</small></div><div><b>${full}</b><small>完成 100%</small></div>
+        <div><b>${hd.selfScore === null ? '—' : f2(hd.selfScore)}</b><small>自评得分</small></div>${hd.fin ? `<div><b>${gradeBadge(hd.fin, '')}</b><small>最终等级</small></div>` : ''}</div></div>
+    <div class="stp">${steps.map(([l, ok]) => `<span class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${l}</span>`).join('')}</div>`;
+  h += hd.goals.length ? `<div class="goals">${hd.goals.map(g => {
+      const m = g.content.match(/^\s*[\[［【](业务目标|管理目标|关系维护)[\]］】]\s*/), body = m ? g.content.slice(m[0].length) : g.content;
+      const cls = g.rate === null ? '' : g.rate >= 100 ? 'full' : g.rate < 60 ? 'low' : '';
+      return `<div class="gl ${cls}"><div><div class="c">${m ? `<span class="t2 ${m[1] === '管理目标' ? 'm' : ''}">${esc(m[1])}</span>` : ''}${esc(body)}</div>${g.result ? `<div class="r">完成情况：${esc(g.result)}</div>` : '<div class="r" style="color:#bbbfc4">还没填完成情况</div>'}</div>
+        <div class="pct"><b>${g.rate === null ? '—' : g.rate + '%'}</b>${g.rate !== null ? `<div class="mini"><i style="width:${Math.min(100, g.rate)}%;background:${g.rate >= 100 ? '#f5a623' : g.rate < 60 ? '#e5544b' : '#3370ff'}"></i></div>` : ''}</div></div>`;
+    }).join('')}</div>` : '<div class="hint" style="margin-top:8px">还没有填目标</div>';
+  h += `<div class="cal">
+    ${hd.skipCui ? '' : `<div class="line"><span class="who2">崔总</span><span>${hd.cuiScore !== null ? `评分 <b>${f2(hd.cuiScore)}</b> ` : ''}${hd.cuiNote ? `<span class="txt">${esc(hd.cuiNote)}</span>` : (hd.cuiScore === null ? '<span class="none">还没有评价</span>' : '')}${hd.cuiDone ? ' <span class="tag tg-grey">已提交</span>' : ''}</span></div>`}
+    <div class="line"><span class="who2 z">张总</span><span>${hd.zScore !== null ? `评分 <b>${f2(hd.zScore)}</b> ` : ''}${hd.fin ? gradeBadge(hd.fin, '最终') + ' ' : ''}${hd.zNote ? `<span class="txt">${esc(hd.zNote)}</span>` : (hd.zScore === null && !hd.fin ? '<span class="none">还没有评价</span>' : '')}${hd.zDone ? ' <span class="tag tg-grey">已提交</span>' : ''}</span></div>`;
+  const wait = !hd.selfDone ? '负责人还没有提交自评' : '';
+  if (me.role === 'cui' && !hd.skipCui) {
+    if (hd.cuiDone) h += '<div class="hint">你已提交，如需修改请联系人力。</div>';
+    else h += `<div class="edit">${wait ? `<div class="hint">⏳ ${wait}，可以先看</div>` : ''}
+      <div class="row" style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span>评分</span><input type="number" step="0.1" data-hscore="${esc(hd.id)}" value="${esc(d.score ?? (hd.cuiScore ?? ''))}" style="width:90px;border:1px solid var(--line);border-radius:6px;padding:3px 6px"></div>
+      <textarea data-hnote="${esc(hd.id)}" placeholder="崔总评语">${esc(d.note ?? hd.cuiNote)}</textarea>
+      <div class="acts"><button class="btn" data-hsave="${esc(hd.id)}|0" ${wait ? 'disabled' : ''}>保存</button><button class="btn pri" data-hsave="${esc(hd.id)}|1" ${wait ? 'disabled' : ''}>提交评价</button></div></div>`;
+  } else if (me.role === 'zhang') {
+    if (hd.zDone) h += '<div class="hint">你已提交，如需修改请联系人力。</div>';
+    else {
+      const finOpts = (m2['最终等级']?.property?.options || []).map(o => o.name);
+      const g = d.grade ?? hd.fin;
+      h += `<div class="edit">${wait ? `<div class="hint">⏳ ${wait}，可以先看</div>` : !hd.skipCui && !hd.cuiDone ? '<div class="hint">崔总还没有提交评价，你也可以先评。</div>' : ''}
+        <div class="row" style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span>评分</span><input type="number" step="0.1" data-hscore="${esc(hd.id)}" value="${esc(d.score ?? (hd.zScore ?? ''))}" style="width:90px;border:1px solid var(--line);border-radius:6px;padding:3px 6px"><span style="margin-left:8px">最终等级</span></div>
+        <div class="gpick">${(finOpts.length ? finOpts : GRADES).map(x => `<button class="g${GRADES.includes(x) ? x : 'N'} ${g === x ? 'on' : ''}" data-gp="h-${esc(hd.id)}|${esc(x)}">${esc(x)}</button>`).join('')}</div>
+        <textarea data-hnote="${esc(hd.id)}" placeholder="张总意见">${esc(d.note ?? hd.zNote)}</textarea>
+        <div class="acts"><button class="btn" data-hsave="${esc(hd.id)}|0" ${wait ? 'disabled' : ''}>保存</button><button class="btn pri" data-hsave="${esc(hd.id)}|1" ${wait ? 'disabled' : ''}>提交评价</button></div></div>`;
+    }
+  }
+  return h + '</div></div>';
+}
+function renderHeads() {
+  if (!t2 || t2err) return `<div class="card"><div class="empty">打不开「02-部门负责人年度目标」${t2err ? '：' + esc(t2err) : ''}。请确认你有这张表的查看权限。</div></div>`;
+  if (!heads.length) return '<div class="card"><div class="empty">还没有部门负责人的目标记录。</div></div>';
+  const n = heads.length, self = heads.filter(h => h.selfDone).length, cui = heads.filter(h => !h.skipCui && h.cuiDone).length, cuiN = heads.filter(h => !h.skipCui).length, z = heads.filter(h => h.zDone).length;
+  let h = `<div class="card"><h2>部门负责人年度目标 <span class="cnt">${n} 人</span></h2>
+    <div class="groups">${[['已提交自评', self, n], ['崔总已评', cui, cuiN], ['张总已评', z, n]].map(([l, a, b]) => `<div class="grpc" style="cursor:default"><div class="n">${l}</div><div class="row"><span><b>${a}</b> / ${b}</span></div><div class="mini"><i style="width:${b ? a / b * 100 : 0}%"></i></div></div>`).join('')}</div>
+    <div class="hint" style="margin-top:8px">完成度 100% 的目标金色显示，低于 60% 红色显示。${me.role === 'cui' ? '你可以给每位负责人写评分和评语，提交后不能再改。' : me.role === 'zhang' ? '你可以写评分、意见并确定最终等级，提交后不能再改。' : ''}</div></div>`;
+  return h + heads.slice().sort((a, b) => a.dept.localeCompare(b.dept, 'zh')).map(headCard).join('');
+}
+async function saveHead(id, submit, btn) {
+  const hd = heads.find(x => x.id === id), d = drafts['h-' + id] || {}, cui = me.role === 'cui';
+  const score = d.score ?? (cui ? hd.cuiScore : hd.zScore), note = (d.note ?? (cui ? hd.cuiNote : hd.zNote) ?? '').trim(), grade = d.grade ?? hd.fin;
+  if (submit && (score === null || score === '' || score === undefined)) { toast('提交前请填写评分', true); return; }
+  if (submit && !cui && !grade) { toast('提交前请选最终等级', true); return; }
+  const fields = cui ? { [m2['崔总评分']?.id]: cell2('崔总评分', score), [m2['崔总评语']?.id]: cell2('崔总评语', note) }
+    : { [m2['公司领导评分']?.id]: cell2('公司领导评分', score), [m2['公司领导意见']?.id]: cell2('公司领导意见', note), [m2['最终等级']?.id]: cell2('最终等级', grade) };
+  if (submit) fields[m2[cui ? '崔总提交' : '公司领导提交'].id] = true;
+  btn.disabled = true;
+  try {
+    await save(t2, id, fields);
+    if (cui) { hd.cuiScore = score === '' ? null : Number(score); hd.cuiNote = note; if (submit) hd.cuiDone = true; }
+    else { hd.zScore = score === '' ? null : Number(score); hd.zNote = note; hd.fin = grade || ''; if (submit) hd.zDone = true; }
+    delete drafts['h-' + id]; toast(submit ? '已提交' : '已保存'); render();
+  } catch (e) { btn.disabled = false; toast('保存失败：' + permHint(e), true); }
+}
+
+function render() {
+  const all = people, done = all.filter(p => p.done), notDone = all.filter(p => !p.done);
+  const pct = all.length ? Math.round(done.length / all.length * 100) : 0, noFin = done.filter(p => !p.fin), cuiDone = done.filter(p => p.cuiGrade || p.cuiNote);
+  const groups = [...new Set(all.map(p => p.grp))].sort((a, b) => a.localeCompare(b, 'zh'));
+  const maxList = all.filter(p => p.maxItems.length), attnList = all.filter(p => p.attn), adjList = all.filter(p => p.adjusted);
+  let h = `<div class="card hero"><div class="ttl"><b>2026 年度员工绩效评价看板</b><span>仅限公司领导和人力 · 数据实时来自「01-员工年度考核」「02-部门负责人年度目标」</span></div>
+    ${left !== null ? `<div class="box ${left <= 3 ? 'warn' : ''}"><b>${left < 0 ? '已截止' : left}</b><small>${left < 0 ? '12 月 15 日' : '距 12/15 截止（天）'}</small></div>` : ''}
+    <div class="box"><b>${all.length}</b><small>参评人数</small></div>
+    <div class="prog"><div>已出建议等级 <b>${done.length}</b> / ${all.length} 人（${pct}%）· 还差 ${notDone.length} 人资料未填完</div><div class="bar"><i style="width:${pct}%"></i></div><div style="margin-top:6px;opacity:.9">${esc(me.name)} · ${esc(ROLE_TXT[me.role])}</div></div></div>
+    <div class="tabs"><button class="${ui.tab === 'emp' ? 'on' : ''}" data-tab="emp">👥 员工年度考核</button><button class="${ui.tab === 'head' ? 'on' : ''}" data-tab="head">🏢 部门负责人年度目标</button></div>`;
+  if (ui.tab === 'head') { $('app').innerHTML = h + renderHeads(); bind(); return; }
+
+  h += `<div class="card"><div class="dist">
+      <div><h2>建议等级分布</h2>${stackHtml(all, 'sug')}</div>
+      <div><h2>最终等级分布</h2>${stackHtml(all, 'fin')}</div></div></div>`;
+
+  h += `<div class="card"><h2>各定级组进度 <span class="hint">点一个组只看这个组，再点取消</span></h2><div class="groups">${groups.map(g => {
+      const arr = all.filter(p => p.grp === g), dn = arr.filter(p => p.done), avg = dn.length ? dn.reduce((s, p) => s + (p.total || 0), 0) / dn.length : null;
+      return `<div class="grpc ${ui.grp === g ? 'on' : ''}" data-grp="${esc(g)}"><div class="n">${esc(g)}</div>
+        <div class="row"><span>已出等级 <b>${dn.length}</b>/${arr.length}</span><span>平均分 <b>${avg === null ? '—' : avg.toFixed(2)}</b></span></div>
+        <div class="mini"><i style="width:${arr.length ? dn.length / arr.length * 100 : 0}%"></i></div>
+        ${dn.length ? `<div class="stack" style="height:8px;margin:6px 0 0">${GRADES.map(x => { const c = dn.filter(p => p.sug === x).length; return c ? `<span class="fill-${x}" style="width:${c / dn.length * 100}%" title="${x}：${c} 人"></span>` : ''; }).join('')}</div>` : ''}</div>`;
+    }).join('')}</div></div>`;
+
+  const chipList = (arr, sub) => arr.map(p => `<span class="chip" data-jump="${esc(p.id)}">${esc(p.name)} <small>${esc(sub(p))}</small></span>`).join('') || '<span class="hint">暂无</span>';
+  h += `<div class="card"><div class="hl">
+      <div class="box gold"><b class="t">⭐ 满分亮点（${maxList.length}）</b>${chipList(maxList, p => p.maxItems.join('、'))}</div>
+      <div class="box warn"><b class="t">⚠️ 需关注（${attnList.length}）</b>${chipList(attnList, p => p.dept)}</div>
+      <div class="box adj"><b class="t">🔁 校准已调整（${adjList.length}）</b>${chipList(adjList, p => `${p.sug}→${p.fin}`)}</div></div></div>`;
+
+  const views = [['done', `已出等级 ${done.length}`], ['nofin', `待定最终等级 ${noFin.length}`], ['cui', `崔总已写意见 ${cuiDone.length}`], ['attn', `需关注 ${attnList.length}`], ['max', `有满分项 ${maxList.length}`], ['adj', `校准已调整 ${adjList.length}`], ['miss', `资料未填完 ${notDone.length}`]];
+  h += `<div class="card"><div class="bar2"><div class="seg">${views.map(([k, l]) => `<button class="${ui.view === k ? 'on' : ''}" data-view="${k}">${l}</button>`).join('')}</div>
+      <select id="sort"><option value="total" ${ui.sort === 'total' ? 'selected' : ''}>按综合得分排序</option><option value="cal" ${ui.sort === 'cal' ? 'selected' : ''}>按校准参考分排序</option></select>
+      <input type="search" id="q" placeholder="搜姓名 / 档案号" value="${esc(ui.q)}">
+      ${ui.grp ? `<span class="tag tg-grey" style="font-size:12px;line-height:22px">定级组：${esc(ui.grp)} <a href="#" id="grpOff">✕</a></span>` : ''}
+      ${me.role === 'zhang' && noFin.some(p => FIN_OPT[p.sug]) ? `<button class="btn warn" id="bulkSug" style="margin-left:auto">其余 ${noFin.length} 人按系统建议确定最终等级</button>` : ''}</div></div>`;
+
+  const q = ui.q.trim().toLowerCase();
+  let list = all.filter(p => (!ui.grp || p.grp === ui.grp) && (!q || p.name.toLowerCase().includes(q) || p.no.toLowerCase().includes(q)));
+  if (ui.view === 'miss') {
+    list = list.filter(p => !p.done);
+    const cnt = {}; list.forEach(p => p.missing.forEach(m => cnt[m] = (cnt[m] || 0) + 1));
+    h += `<div class="card"><h2>📝 资料未填完 <span class="cnt">${list.length} 人</span></h2>
+      <div class="sumtags">${Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([m, c]) => `<span>${esc(m)} · ${c} 人</span>`).join('')}</div>
+      ${groups.filter(g => list.some(p => p.grp === g)).map(g => `<h2 style="margin-top:12px">${esc(g)} <span class="cnt">${list.filter(p => p.grp === g).length}</span></h2>
+        <div class="miss">${list.filter(p => p.grp === g).map(p => `<div class="mc" id="p-${esc(p.id)}"><b>${esc(p.name)}</b> <span class="sub">${esc(p.dept)} · ${esc(p.post)} · ${esc(p.state)}</span>
+          <div class="tags">${p.missing.map(m => `<span>${esc(m)}</span>`).join('')}</div></div>`).join('')}</div>`).join('') || '<div class="empty">都填完了 👍</div>'}</div>`;
+  } else {
+    list = list.filter(p => ui.view === 'done' ? p.done : ui.view === 'nofin' ? p.done && !p.fin : ui.view === 'cui' ? p.done && (p.cuiGrade || p.cuiNote) : ui.view === 'attn' ? p.attn : ui.view === 'max' ? p.maxItems.length : p.adjusted);
+    const key = ui.sort === 'cal' ? 'cal' : 'total';
+    h += groups.filter(g => list.some(p => p.grp === g)).map(g => {
+      const arr = list.filter(p => p.grp === g).sort((x, y) => (y[key] ?? -9) - (x[key] ?? -9));
+      return `<div class="card"><h2>${esc(g)} <span class="cnt">${arr.length} 人</span></h2><div class="people">${arr.map(personCard).join('')}</div></div>`;
+    }).join('') || `<div class="card"><div class="empty">没有符合条件的人员</div></div>`;
+  }
+  $('app').innerHTML = h;
+  bind();
+}
+function bind() {
+  document.querySelectorAll('[data-tab]').forEach(el => el.onclick = () => { ui.tab = el.dataset.tab; render(); });
+  document.querySelectorAll('[data-gp]').forEach(el => el.onclick = () => { const [id, g] = el.dataset.gp.split('|'); const d = drafts[id] = drafts[id] || {};
+    d.grade = (d.grade ?? (id.startsWith('h-') ? heads.find(x => 'h-' + x.id === id)?.fin : me.role === 'cui' ? people.find(x => x.id === id)?.cuiGrade : people.find(x => x.id === id)?.fin)) === g && me.role === 'cui' ? '' : g;
+    el.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.gp === `${id}|${d.grade}`)); });
+  document.querySelectorAll('[data-pick]').forEach(el => el.onclick = () => { const [id, g] = el.dataset.pick.split('|'); (drafts[id] = drafts[id] || {}).grade = g; render(); });
+  document.querySelectorAll('[data-note]').forEach(el => el.oninput = () => { (drafts[el.dataset.note] = drafts[el.dataset.note] || {}).note = el.value; });
+  document.querySelectorAll('[data-save]').forEach(el => el.onclick = () => saveCal(el.dataset.save, el));
+  document.querySelectorAll('[data-hnote]').forEach(el => el.oninput = () => { (drafts['h-' + el.dataset.hnote] = drafts['h-' + el.dataset.hnote] || {}).note = el.value; });
+  document.querySelectorAll('[data-hscore]').forEach(el => el.oninput = () => { (drafts['h-' + el.dataset.hscore] = drafts['h-' + el.dataset.hscore] || {}).score = el.value; });
+  document.querySelectorAll('[data-hsave]').forEach(el => el.onclick = () => { const [id, sub] = el.dataset.hsave.split('|'); saveHead(id, sub === '1', el); });
+  const bs = $('bulkSug'); if (bs) bs.onclick = () => bulkSug(bs);
+  if (ui.tab === 'head') return;
+  document.querySelectorAll('[data-grp]').forEach(el => el.onclick = () => { ui.grp = ui.grp === el.dataset.grp ? '' : el.dataset.grp; render(); });
+  document.querySelectorAll('[data-view]').forEach(el => el.onclick = () => { ui.view = el.dataset.view; render(); });
+  const go = $('grpOff'); if (go) go.onclick = e => { e.preventDefault(); ui.grp = ''; render(); };
+  if (!$('sort')) return;
+  $('sort').onchange = () => { ui.sort = $('sort').value; render(); };
+  const q = $('q'); q.oninput = () => { ui.q = q.value; const pos = q.selectionStart; render(); const n = $('q'); n.focus(); n.setSelectionRange(pos, pos); };
+  document.querySelectorAll('[data-jump]').forEach(el => el.onclick = () => {
+    const p = people.find(x => x.id === el.dataset.jump); if (!p) return;
+    ui.q = ''; ui.grp = ''; ui.view = !p.done ? 'miss' : p.attn ? 'attn' : p.maxItems.length ? 'max' : 'adj'; render();
+    const t = document.getElementById('p-' + p.id); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.style.boxShadow = '0 0 0 3px #3370ff'; setTimeout(() => t.style.boxShadow = '', 2000); }
+  });
+}
+init();
+</script>
+</body>
+</html>
