@@ -1943,9 +1943,9 @@ const ROSTER = { table: 'tbl8LgVYdT3mjx6v', user: 'fldyWdryWf', depts: 'fldrYI2b
 
 let firstRendered = false, myDepts = [], dgDept = '', dgSub = 'form', dgForm = null, dgEditIdx = -1, dgList = [], directory = null, dgOptMap = null;
 const dgKey = () => `dg-draft:${isAdmin ? 'hr' : (person?.emp?.id || person?.id)}:${year}:${dgDept}`;
-const DG_KEEP = ['category', 'belongTo', 'belongOther', 'dimension', 'bizIndicatorType', 'currency', 'frequencyRule', 'projectStage', 'responsible', 'supporters', 'deadline'];
+const DG_KEEP = ['category', 'belongTo', 'belongOther', 'dimension', 'dimOther', 'bizIndicatorType', 'currency', 'frequencyRule', 'projectStage', 'responsible', 'supporters', 'deadline'];
 const newDraft = (keep = {}) => {
-  const d = { uid: Math.random().toString(36).slice(2), category: '', goalName: '', measure: '', belongTo: '', belongOther: false,
+  const d = { uid: Math.random().toString(36).slice(2), category: '', goalName: '', measure: '', belongTo: '', belongOther: false, dimOther: false,
     dimension: '', bizIndicatorType: '', amount: '', currency: '', threeTier: {}, workNature: '', frequencyRule: '', deadlineType: '', serviceTarget: '', projectStage: '',
     responsible: [], supporters: [], deadline: '', milestones: [] };
   for (const k of DG_KEEP) if (keep && keep[k] !== undefined && keep[k] !== null) d[k] = JSON.parse(JSON.stringify(keep[k]));
@@ -2132,7 +2132,11 @@ function dgFormHtml(entry) {
       (e.belongOther || !belongOpts.length ? `<input type="text" data-k="belongTo" value="${esc(e.belongTo)}" placeholder="手动填写${entry === 'functional' ? '业务板块' : '归属'}" style="margin-top:6px">` : ''), 1);
     h += fld('目标名称', `<input type="text" data-k="goalName" value="${esc(e.goalName)}" placeholder="请输入目标名称">`, 1);
     h += fld('衡量标准或目标值', `<textarea data-k="measure" placeholder="尽量量化：数量、金额、完成时间等">${esc(e.measure)}</textarea>`, 1);
-    if (dims.length || entry !== 'functional') h += fld(dimLabel, dims.length ? `<select data-k="dimension">${optList(dims, e.dimension)}</select>` : `<input type="text" data-k="dimension" value="${esc(e.dimension)}">`, dimLabel !== '维度（可选）');
+    if (dims.length || entry !== 'functional') {
+      const dimOther = dims.length && (e.dimOther || (e.dimension && !dims.includes(e.dimension)));
+      h += fld(dimLabel, (dims.length ? `<select data-k="dimSel">${optList(dims.concat(['其他（手填）']), dimOther ? '其他（手填）' : e.dimension)}</select>` : '') +
+        (dimOther || !dims.length ? `<input type="text" data-k="dimension" value="${esc(e.dimension)}" placeholder="手动填写${dimLabel.replace('（可选）', '')}"${dims.length ? ' style="margin-top:6px"' : ''}>` : ''), dimLabel !== '维度（可选）');
+    }
     if (showBiz) h += `<div class="draft"><div class="row">${fld('经营指标类型', `<select data-k="bizIndicatorType">${optList(BIZ_TYPES, e.bizIndicatorType)}</select>`)}
         ${fld('币种', `<select data-k="currency">${optList(CURRENCIES, e.currency)}</select>`)}${fld('金额（万）', `<input type="number" data-k="amount" value="${esc(e.amount)}" style="width:120px">`)}</div>
         <div class="row">${['baseline:保底', 'target:目标', 'challenge:挑战'].map(s => { const [k, l] = s.split(':'); return fld(l, `<input type="text" data-tt="${k}" value="${esc(e.threeTier[k] || '')}" style="width:110px">`); }).join('')}</div></div>`;
@@ -2159,13 +2163,14 @@ function bindDgForm(entry) {
   V.querySelectorAll('input[name=dgcat]').forEach(r => r.onchange = () => {
     e.category = r.value;
     if (r.value === '管理目标' && entry !== 'functional') { e.belongTo = '部门管理'; e.belongOther = false; } else if (e.belongTo === '部门管理') e.belongTo = '';
-    e.dimension = ''; renderDept();
+    e.dimension = ''; e.dimOther = false; renderDept();
   });
   V.querySelectorAll('[data-k]').forEach(inp => {
     const k = inp.dataset.k;
-    const relayout = ['belongSel', 'dimension'].includes(k) && inp.tagName === 'SELECT';
+    const relayout = ['belongSel', 'dimSel'].includes(k) && inp.tagName === 'SELECT';
     inp[relayout ? 'onchange' : 'oninput'] = () => {
       if (k === 'belongSel') { if (inp.value === '其他（手填）') { e.belongOther = true; e.belongTo = ''; } else { e.belongOther = false; e.belongTo = inp.value; } }
+      else if (k === 'dimSel') { if (inp.value === '其他（手填）') { e.dimOther = true; e.dimension = ''; } else { e.dimOther = false; e.dimension = inp.value; } }
       else e[k] = inp.value;
       if (k === 'amount' && entry === 'market' && e.category === '业务目标' && e.amount) e.bizIndicatorType = '签约';
       if (relayout) renderDept();
