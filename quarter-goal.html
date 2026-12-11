@@ -1629,11 +1629,34 @@ async function loadMonthly() {
   } catch { mrAll = []; }
   if (miTbl) try {
     for (const r of await readAll(miTbl)) { const f = r.fields || {};
-      miAll.push({ id: r.recordId, year: text(f[MIF.year]), month: num(f[MIF.month]), mgr: users(f[MIF.mgr])[0] || null, content: text(f[MIF.content]).trim(), cat: text(f[MIF.cat]) || '业务目标',
+      miAll.push({ id: r.recordId, year: text(f[MIF.year]), month: num(f[MIF.month]), mgr: users(f[MIF.mgr])[0] || null, rater: users(f[MIF.rater])[0] || null, content: text(f[MIF.content]).trim(), cat: text(f[MIF.cat]) || '业务目标',
         group: text(f[MIF.group]).trim(), key: !!f[MIF.key], type: text(f[MIF.type]) || '计划内', deadline: num(f[MIF.deadline]), done: !!f[MIF.done], note: text(f[MIF.note]), dgTitle: text(f[MIF.dgTitle]), dgId: text(f[MIF.dgId]) }); }
   } catch { miAll = []; }
 }
 const mrRated = r => !!r.ratedAt;
+/* 部门负责人的述职合并下属（月度评价人是他的人）的述职：他照常给下属打分，再把合并后的述职交给公司领导 */
+function mSubsOf(headId, y, m) {
+  if (!headId) return [];
+  const ids = new Map(), Y = String(y);
+  mrAll.filter(r => r.year === Y && r.month === m && r.rater?.id === headId && r.mgr && r.mgr.id !== headId).forEach(r => ids.set(r.mgr.id, r.name || r.mgr.name || ''));
+  miAll.filter(i => i.year === Y && i.month === m && i.rater?.id === headId && i.mgr && i.mgr.id !== headId).forEach(i => { if (!ids.has(i.mgr.id)) ids.set(i.mgr.id, i.mgr.name || ''); });
+  rosterRows.filter(r => r.isSup && r.user && r.mRater?.id === headId).forEach(r => { if (!ids.has(r.user.id)) ids.set(r.user.id, r.user.name || ''); });
+  return [...ids].map(([id, name]) => ({ id, name, mr: mrAll.find(r => r.mgr?.id === id && r.year === Y && r.month === m) || null }))
+    .map(x => ({ ...x, name: x.name || x.mr?.name || '' })).sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+}
+const mAllItems = (mgrId, y, m) => itemsOf(mgrId, y, m).concat(...mSubsOf(mgrId, y, m).map(s => itemsOf(s.id, y, m)));
+const mDueDay = r => mSubsOf(r.mgr?.id, r.year, r.month).length ? 5 : 3;   // 合并下属述职的负责人次月 5 日前交，其他人 3 日前
+function mSubsHtml(headId, y, m, li) {
+  const subs = mSubsOf(headId, y, m); if (!subs.length) return '';
+  return `<div class="card"><div class="sec-title"><span class="bar" style="background:#7f3bf5"></span>👥 下属述职汇总 <span class="cnt">${subs.length} 人</span></div>
+    <div class="hint">下属的目标和完成情况实时同步过来，和本人的目标一起算计划数、完成数，一并交给公司领导打分。</div>` +
+    subs.map(s => { const its = itemsOf(s.id, y, m), st = mCalc(its), mr = s.mr;
+      const tag = !mr ? '<span class="tag tg-grey">未开始</span>' : mrRated(mr) ? `<span class="tag tg-green">${mr.skip ? '本月不计' : '已评分 ' + (mr.score ?? 0).toFixed(2)}</span>` : mr.submitted ? '<span class="tag tg-blue">已提交</span>' : '<span class="tag tg-orange">未提交</span>';
+      return `<div class="goal g-purple"><div class="row" style="justify-content:space-between"><b>${esc(s.name)}</b><span>${tag}<span class="hint">计划 ${st.planN} · 完成 ${st.doneN}</span></span></div>
+        ${its.length ? mGrouped(its, li) : '<div class="hint">这个月还没有目标</div>'}
+        ${mr && M_REVIEW.some(([k]) => mr[k]) ? `<div class="done">${M_REVIEW.filter(([k]) => mr[k]).map(([k, l]) => `<b>${l}：</b>${esc(mr[k])}`).join('<br>')}</div>` : ''}</div>`; }).join('') + '</div>';
+}
+const mLi = it => `<div class="m" style="margin:3px 0">${it.done ? '✅' : '⬜'} ${it.type === '月中新增' ? '<span class="tag tg-blue">新增</span>' : ''}${it.key ? '<span class="tag tg-orange">重点</span>' : ''}${esc(it.content)}${!it.done && it.note ? `<span class="hint">（${esc(it.note)}）</span>` : ''}</div>`;
 const itemsOf = (mgrId, y, m) => miAll.filter(i => i.mgr && i.mgr.id === mgrId && i.year === String(y) && i.month === m);
 function mCalc(items) {
   const plan = items.filter(i => i.type === '计划内'), planN = plan.length;
@@ -1642,7 +1665,7 @@ function mCalc(items) {
   return { planN, doneN, rate, sug };
 }
 const mrOverdue = r => !mrRated(r) && Date.now() > new Date(+r.year, r.month, 7, 23, 59).getTime();      // 次月 7 日后
-const mrDue = r => !mrRated(r) && (r.submitted || Date.now() > new Date(+r.year, r.month, 3, 23, 59).getTime()); // 已提交或过了次月 3 日
+const mrDue = r => !mrRated(r) && (r.submitted || Date.now() > new Date(+r.year, r.month, mDueDay(r), 23, 59).getTime()); // 已提交或过了次月 3 日（合并述职的负责人 5 日）
 const myMR = m => person?.emp && mrAll.find(r => r.mgr && r.mgr.id === person.emp.id && r.year === year && r.month === m);
 const mRateList = () => person?.emp ? mrAll.filter(r => r.year === year && r.rater && r.rater.id === person.emp.id) : [];
 const mPend = () => mRateList().filter(mrDue).length;
@@ -1678,14 +1701,15 @@ function renderMonth() {
   if (!mrTbl || !miTbl) { V.innerHTML = '<div class="card"><div class="empty">打不开月度述职的表，可能是还没有开权限，请联系人力。</div></div>'; return; }
   const maxM = maxMonthOf(year), cur = curMonthOf(year);
   if (mSel === null || mSel > maxM) mSel = Math.max(1, Math.min(cur || 1, maxM));
-  const m = mSel, r = myMR(m), items = person?.emp ? itemsOf(person.emp.id, year, m) : [], st = mCalc(items);
+  const m = mSel, r = myMR(m), items = person?.emp ? itemsOf(person.emp.id, year, m) : [];
+  const subs = person?.emp ? mSubsOf(person.emp.id, year, m) : [], st = mCalc(subs.length ? mAllItems(person.emp.id, year, m) : items), dueDay = subs.length ? 5 : 3;
   const locked = r && mrRated(r), started = Date.now() >= mStart(year, m), rater = myRoster()?.mRater;
   const dgOpts = dgAll.filter(g => g.year === year && g.status !== '已取消').sort((a, b) => a.dept.localeCompare(b.dept, 'zh'));
   const opts = []; for (let i = maxM; i >= 1; i--) opts.push(i);
   const status = !r ? '未开始' : locked ? (r.skip ? '本月不计' : `已评分 ${r.score?.toFixed(2) ?? ''}`) : r.submitted ? '已提交，等待评价' : '未提交';
   let h = `<div class="card"><div class="row"><label>月份</label><select id="mSel">${opts.map(i => `<option value="${i}" ${i === m ? 'selected' : ''}>${year} 年 ${i} 月${i === cur ? ' · 本月' : i === cur + 1 ? ' · 下月' : i === cur - 1 ? ' · 上月' : ''}</option>`).join('')}</select>
       <span class="tag ${locked ? 'tg-green' : r?.submitted ? 'tg-blue' : 'tg-grey'}">${status}</span></div>
-    <div class="hint" style="margin-top:6px">月度目标自己添加就行，不需要${esc(rater?.name || '评价人')}确认；可以从下面的部门年度目标一键加入，加错了随时修改。月底勾选完成情况、写复盘，次月 3 日前提交述职，${esc(rater?.name || '评价人')}再打分。打分后这个月就不能再改了。</div>
+    <div class="hint" style="margin-top:6px">月度目标自己添加就行，不需要${esc(rater?.name || '评价人')}确认；可以从下面的部门年度目标一键加入，加错了随时修改。月底勾选完成情况、写复盘，次月 ${dueDay} 日前提交述职，${esc(rater?.name || '评价人')}再打分。打分后这个月就不能再改了。${subs.length ? `<br>你的述职会合并 ${esc(subs.map(x => x.name).join('、'))} 的述职（见下方「下属述职汇总」），计划数、完成数按全部条目算。你照常在「月度评分」里给他们打分。` : ''}</div>
     ${!rater ? '<div class="cmt">人力还没有给你设置月度评价人，请联系人力。</div>' : ''}</div>`;
   if (locked) {
     h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#34c724"></span>⭐ ${esc(r.rater?.name || '')} 的评价</div>
@@ -1694,7 +1718,7 @@ function renderMonth() {
       <div class="done">${M_FB.map(([k, l]) => r[k] ? `<b>${l}：</b>${esc(r[k])}<br>` : '').join('')}${r.cut ? `<b>目标删减意见：</b>${esc(r.cut)}<br>` : ''}${r.nextOk ? `<b>下月目标：</b>${esc(r.nextOk)}${r.nextPlan ? '，' + esc(r.nextPlan) : ''}` : ''}</div></div>`;
   }
   h += `<div class="card"><div class="sec-title"><span class="bar"></span>📋 ${m} 月目标清单 <span class="cnt">${items.length}</span>
-      <span class="hint" style="margin-left:auto">计划 ${st.planN} · 完成 ${st.doneN} · 完成率 ${Math.round(st.rate * 100)}%</span></div>
+      <span class="hint" style="margin-left:auto">${(o => `计划 ${o.planN} · 完成 ${o.doneN} · 完成率 ${Math.round(o.rate * 100)}%`)(mCalc(items))}</span></div>
     ${items.length ? mGrouped(items, it => mItemHtml(it, !locked, started)) : '<div class="empty">还没有目标</div>'}`;
   if (!locked) {
     const lateAdd = Date.now() >= new Date(+year, m - 1, 4).getTime();
@@ -1726,8 +1750,9 @@ function renderMonth() {
       <div class="actions">${mEditId || mForm ? '<button class="btn" id="miCancel">取消</button>' : ''}<button class="btn pri" id="miAdd">${mEditId ? '保存修改' : '添加'}</button></div></div>`;
   }
   h += '</div>';
+  if (subs.length) h += mSubsHtml(person.emp.id, year, m, mLi);
   if (started || r) {
-    h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#ff8800"></span>📝 ${m} 月复盘</div>
+    h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#ff8800"></span>📝 ${m} 月复盘${subs.length ? '（含下属）' : ''}</div>
       <div class="stat"><div class="st-o"><b>${st.planN}</b><small>计划条数</small></div><div class="st-g"><b>${st.doneN}</b><small>完成条数</small></div>
       <div class="st-p"><b>${Math.round(st.rate * 100)}%</b><small>完成率</small></div><div class="st-r"><b>${st.sug || '—'}</b><small>建议数量分</small></div></div>
       ${M_REVIEW.map(([k, l, ph]) => `<div class="f" style="margin-top:10px"><small>${l}</small>${locked ? `<div class="m">${esc(r?.[k] || '—')}</div>` : `<textarea data-mrev="${k}" placeholder="${ph}">${esc(r?.[k] || '')}</textarea>`}</div>`).join('')}
@@ -1811,7 +1836,7 @@ function renderMonth() {
   };
   const sv = $('mSave'); if (sv) sv.onclick = () => saveRev(false, sv);
   const sb = $('mSubmit'); if (sb) sb.onclick = () => {
-    if (!items.length) { toast('这个月还没有目标，不能提交', 'err'); return; }
+    if (!items.length && !(subs.length && st.planN + st.doneN)) { toast('这个月还没有目标，不能提交', 'err'); return; }
     armThen(sb, '确认提交？再点一次', () => saveRev(true, sb));
   };
 }
@@ -1823,7 +1848,7 @@ function renderMRate() {
   const late = todo.filter(mrOverdue), list = mrFilter === 'todo' ? todo : done;
   let h = `<div class="card"><div class="chips"><button class="${mrFilter === 'todo' ? 'on' : ''}" data-mrf="todo">待打分 (${todo.length})</button><button class="${mrFilter === 'done' ? 'on' : ''}" data-mrf="done">已打分 (${done.length})</button></div>
     ${late.length ? `<div class="cmt">有 ${late.length} 条已过次月 7 日还没打分，请尽快补评。</div>` : ''}
-    <div class="hint">主管每月 3 日前提交上月述职，请在次月 7 日前打分。打分时也请看一下他下个月的目标是否合理。</div></div>`;
+    <div class="hint">主管每月 3 日前提交上月述职，合并下属述职的部门负责人 5 日前提交，请在次月 7 日前打分。打分时也请看一下下个月的目标是否合理。</div></div>`;
   if (!list.length) h += `<div class="card"><div class="empty">${!all.length ? '还没有要你评价的月度述职。人力生成本月记录、或主管开始填写后会出现在这里。' : mrFilter === 'todo' ? '没有待打分的述职 👍' : '还没有打过分'}</div></div>`;
   for (const r of list) {
     const open = mrOpen === r.id;
@@ -1837,13 +1862,14 @@ function renderMRate() {
   const go = $('mrGo'); if (go) go.onclick = () => submitMRate(go.dataset.id, go);
 }
 function mRateCard(r) {
-  const items = itemsOf(r.mgr?.id, r.year, r.month), st = mCalc(items), next = itemsOf(r.mgr?.id, r.year, r.month + 1).filter(i => i.type === '计划内');
-  const li = it => `<div class="m" style="margin:3px 0">${it.done ? '✅' : '⬜'} ${it.type === '月中新增' ? '<span class="tag tg-blue">新增</span>' : ''}${it.key ? '<span class="tag tg-orange">重点</span>' : ''}${esc(it.content)}${!it.done && it.note ? `<span class="hint">（${esc(it.note)}）</span>` : ''}</div>`;
+  const items = itemsOf(r.mgr?.id, r.year, r.month), subs = mSubsOf(r.mgr?.id, r.year, r.month), st = mCalc(subs.length ? mAllItems(r.mgr?.id, r.year, r.month) : items), next = itemsOf(r.mgr?.id, r.year, r.month + 1).filter(i => i.type === '计划内');
+  const li = mLi;
   const qv = r.quality ?? '';
   return `<div class="stat" style="margin-top:8px"><div class="st-o"><b>${st.planN}</b><small>计划条数</small></div><div class="st-g"><b>${st.doneN}</b><small>完成条数（含新增）</small></div>
       <div class="st-p"><b>${Math.round(st.rate * 100)}%</b><small>完成率</small></div><div class="st-r"><b>${st.sug || '—'}</b><small>建议数量分</small></div></div>
-    ${items.length ? mGrouped(items, li) : '<div class="hint">这个月没有目标</div>'}
-    ${M_REVIEW.some(([k]) => r[k]) ? `<div class="done">${M_REVIEW.filter(([k]) => r[k]).map(([k, l]) => `<b>${l}：</b>${esc(r[k])}`).join('<br>')}</div>` : '<div class="hint" style="margin-top:6px">主管还没有写复盘。</div>'}
+    ${subs.length ? `<div class="grp">${esc(r.name)} 本人目标（${items.length}）</div>` : ''}${items.length ? mGrouped(items, li) : `<div class="hint">${subs.length ? '本人没有单独的目标' : '这个月没有目标'}</div>`}
+    ${M_REVIEW.some(([k]) => r[k]) ? `<div class="done">${M_REVIEW.filter(([k]) => r[k]).map(([k, l]) => `<b>${l}：</b>${esc(r[k])}`).join('<br>')}</div>` : `<div class="hint" style="margin-top:6px">${esc(r.name)} 还没有写复盘。</div>`}
+    ${subs.length ? mSubsHtml(r.mgr.id, r.year, r.month, li).replace('<div class="card">', '<div style="margin-top:10px">').replace('下属的目标和完成情况实时同步过来，和本人的目标一起算计划数、完成数，一并交给公司领导打分。', `${esc(r.name)} 合并了下属的述职，上面的计划数、完成数已经包含下属的条目。下属的分由 ${esc(r.name)} 打。`) : ''}
     <div class="grp">下月目标清单（${next.length} 条）</div>${next.length ? next.map(li).join('') : '<div class="hint">下月目标还没填</div>'}
     <div class="draft" style="margin-top:10px">
       <label><input type="checkbox" id="mrSkip" ${r.skip ? 'checked' : ''}> 整月休假，本月不计</label>
