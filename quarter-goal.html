@@ -1645,6 +1645,11 @@ function mSubsOf(headId, y, m) {
     .map(x => ({ ...x, name: x.name || x.mr?.name || '' })).sort((a, b) => a.name.localeCompare(b.name, 'zh'));
 }
 const mAllItems = (mgrId, y, m) => itemsOf(mgrId, y, m).concat(...mSubsOf(mgrId, y, m).map(s => itemsOf(s.id, y, m)));
+/* 页面上提到月度评价人时：评价人是本部门负责人就写名字，否则（公司领导）统一写「公司领导」；名字只在顶部「月度评价人：」里出现 */
+function mRaterTxt(rt) {
+  if (!rt) return '评价人';
+  return Object.values(myRoles).some(x => x.role === 'sup' && x.head?.id === rt.id) ? `部门负责人${rt.name || ''}` : '公司领导';
+}
 const mDueDay = r => mSubsOf(r.mgr?.id, r.year, r.month).length ? 5 : 3;   // 合并下属述职的负责人次月 5 日前交，其他人 3 日前
 function mSubsHtml(headId, y, m, li) {
   const subs = mSubsOf(headId, y, m); if (!subs.length) return '';
@@ -1704,15 +1709,16 @@ function renderMonth() {
   const m = mSel, r = myMR(m), items = person?.emp ? itemsOf(person.emp.id, year, m) : [];
   const subs = person?.emp ? mSubsOf(person.emp.id, year, m) : [], st = mCalc(subs.length ? mAllItems(person.emp.id, year, m) : items), dueDay = subs.length ? 5 : 3;
   const locked = r && mrRated(r), started = Date.now() >= mStart(year, m), rater = myRoster()?.mRater;
+  const raterTxt = mRaterTxt(rater);
   const dgOpts = dgAll.filter(g => g.year === year && g.status !== '已取消').sort((a, b) => a.dept.localeCompare(b.dept, 'zh'));
   const opts = []; for (let i = maxM; i >= 1; i--) opts.push(i);
   const status = !r ? '未开始' : locked ? (r.skip ? '本月不计' : `已评分 ${r.score?.toFixed(2) ?? ''}`) : r.submitted ? '已提交，等待评价' : '未提交';
   let h = `<div class="card"><div class="row"><label>月份</label><select id="mSel">${opts.map(i => `<option value="${i}" ${i === m ? 'selected' : ''}>${year} 年 ${i} 月${i === cur ? ' · 本月' : i === cur + 1 ? ' · 下月' : i === cur - 1 ? ' · 上月' : ''}</option>`).join('')}</select>
       <span class="tag ${locked ? 'tg-green' : r?.submitted ? 'tg-blue' : 'tg-grey'}">${status}</span></div>
-    <div class="hint" style="margin-top:6px">月度目标自己添加就行，不需要${esc(rater?.name || '评价人')}确认；可以从下面的部门年度目标一键加入，加错了随时修改。月底勾选完成情况、写复盘，次月 ${dueDay} 日前提交述职，${esc(rater?.name || '评价人')}再打分。打分后这个月就不能再改了。${subs.length ? `<br>你的述职会合并 ${esc(subs.map(x => x.name).join('、'))} 的述职（见下方「下属述职汇总」），计划数、完成数按全部条目算。你照常在「月度评分」里给他们打分。` : ''}</div>
+    <div class="hint" style="margin-top:6px">月度目标自己添加就行，不需要${esc(raterTxt)}确认；可以从下面的部门年度目标一键加入，加错了随时修改。月底勾选完成情况、写复盘，次月 ${dueDay} 日前提交述职，${esc(raterTxt)}再打分。打分后这个月就不能再改了。${subs.length ? `<br>你的述职会合并 ${esc(subs.map(x => x.name).join('、'))} 的述职（见下方「下属述职汇总」），计划数、完成数按全部条目算。你照常在「月度评分」里给他们打分。` : ''}</div>
     ${!rater ? '<div class="cmt">人力还没有给你设置月度评价人，请联系人力。</div>' : ''}</div>`;
   if (locked) {
-    h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#34c724"></span>⭐ ${esc(r.rater?.name || '')} 的评价</div>
+    h += `<div class="card"><div class="sec-title"><span class="bar" style="background:#34c724"></span>⭐ ${esc(mRaterTxt(r.rater || rater))}的评价</div>
       ${r.skip ? '<div class="empty">本月不计。</div>' : `<div class="stat"><div class="st-g"><b>${(r.score ?? 0).toFixed(2)}</b><small>月分</small></div><div class="st-o"><b>${r.qty ?? '—'}</b><small>数量分</small></div><div class="st-p"><b>${r.quality ?? '—'}</b><small>质量分</small></div><div class="st-r"><b>${Math.round(st.rate * 100)}%</b><small>完成率</small></div></div>`}
       ${r.adjQty !== null && r.adjReason ? `<div class="hint">数量分调整原因：${esc(r.adjReason)}</div>` : ''}
       <div class="done">${M_FB.map(([k, l]) => r[k] ? `<b>${l}：</b>${esc(r[k])}<br>` : '').join('')}${r.cut ? `<b>目标删减意见：</b>${esc(r.cut)}<br>` : ''}${r.nextOk ? `<b>下月目标：</b>${esc(r.nextOk)}${r.nextPlan ? '，' + esc(r.nextPlan) : ''}` : ''}</div></div>`;
