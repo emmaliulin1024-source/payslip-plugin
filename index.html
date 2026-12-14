@@ -94,6 +94,7 @@ const GROUPS = [
     ['otherAllow', 'Other Allowance', ['其他津贴']],
     ['travel', 'Travel Allowance', ['other allowance/出差补贴', 'travel allowance', '出差补贴']],
     ['after20', 'After 20hrs Allowance', ['八点后补贴/after 20hrs', 'after 20hrs', '八点后补贴']],
+    ['funeral', 'Funeral Allowance', ['丧葬费/funeral coffin', '丧葬费', 'funeral']],
     ['bAttendance', 'Attendance Bonus', ['attendance']],
     ['bLeadership', 'Leadership Bonus', ['leadership']],
     ['bTalk', 'Talk Time Bonus', ['talk time']],
@@ -128,7 +129,7 @@ const GROUPS = [
 ];
 const NON_MONEY = new Set(['attendance', 'mandays', 'leave']);
 /* 金额为 0 时不显示的收入项 */
-const HIDE_ZERO = new Set(['travel', 'after20', 'labour', 'otherAllow']);
+const HIDE_ZERO = new Set(['travel', 'after20', 'funeral', 'labour', 'otherAllow']);
 /* 单项奖金：金额 > 0 才显示，缩进列在 Total Bonus 上方 */
 const BONUS_PARTS = new Set(['bAttendance', 'bLeadership', 'bTalk', 'bConf', 'bFarmer', 'bXmas', 'bIndep', 'bOld']);
 const num = s => { const n = Number(String(s ?? '').replace(/,/g, '')); return isNaN(n) ? 0 : n; };
