@@ -59,6 +59,13 @@
   .hl .gold { background: var(--gold-bg); }
   .hl .warn { background: var(--red-bg); }
   .hl .adj { background: #f2ecff; }
+  /* 等级名单 */
+  .gl4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .gl4 .box { border-radius: 10px; padding: 10px 12px; border-top: 4px solid; }
+  .gl4 .gAAA { background: #fff8de; border-color: #f5c84c; } .gl4 .gAA { background: var(--green-bg); border-color: #4cbd3f; }
+  .gl4 .gB { background: #fff1e3; border-color: #ff9f40; } .gl4 .gC { background: var(--red-bg); border-color: #e5544b; }
+  .gl4 b.t { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; cursor: pointer; }
+  .gl4 b.t small { font-weight: 400; color: var(--sub); font-size: 12px; }
   .hl b.t { display: block; margin-bottom: 6px; }
   .chip { display: inline-block; background: #fff; border-radius: 12px; padding: 1px 9px; margin: 0 6px 6px 0; font-size: 12px; cursor: pointer; border: 1px solid transparent; }
   .chip:hover { border-color: var(--blue); }
@@ -165,6 +172,7 @@ const F = { no: 'fldLUmLyJx', name: 'fldcI3JABl', dept: 'fld713P4lZ', post: 'fld
   a: 'fldeU2RVFD', b: 'fldiKjzSFl', c: 'fldqi0EBBV', total: 'fldpyF96HA', sug: 'fldPAoFMM8', why: 'fldmCY671S', cal: 'fldxnyuKbE', calWhy: 'fldWpsMNF7',
   fin: 'fldbvQevOP', finWhy: 'fldEQgrrFb', left: 'fldsPnbKS5' };
 const GRADES = ['AAA', 'AA', 'A', 'B', 'C'];
+const effG = p => p.fin || p.sug;   // 已定最终等级按最终，未定按系统建议
 const F_CUI = { grade: 'fldO3XDlLn', note: 'fldiOlXoc9' };          // 崔总建议等级、崔总意见（文本）
 const FIN_OPT = { AAA: 'optYH2fhLM', AA: 'optl3lIfAV', A: 'optz0F77wY', B: 'optJOzeXRK', C: 'optKwI3fLA' };   // 「最终等级」选项
 const TABLE2 = 'tbl55AV5fU8bKHiP';                                    // 02-部门负责人年度目标（字段按名字找）
@@ -438,6 +446,12 @@ function render() {
       <div><h2>建议等级分布</h2>${stackHtml(all, 'sug')}</div>
       <div><h2>最终等级分布</h2>${stackHtml(all, 'fin')}</div></div></div>`;
 
+  const showG = ['AAA', 'AA', 'B', 'C'], aCnt = done.filter(p => effG(p) === 'A').length;
+  h += `<div class="card"><h2>等级名单 <span class="hint">已定最终等级的按最终等级，未定的按系统建议；A 档 ${aCnt} 人不单列。点名字看个人详情，点标题看这一档全部人员</span></h2><div class="gl4">${showG.map(g => {
+      const arr = done.filter(p => effG(p) === g).sort((x, y) => (y.total ?? -9) - (x.total ?? -9));
+      return `<div class="box g${g}"><b class="t" data-view="g-${g}">${g}（${arr.length} 人）<small>查看全部 ›</small></b>${arr.map(p => `<span class="chip" data-jump="${esc(p.id)}" data-jv="g-${g}">${esc(p.name)} <small>${esc(p.grp)} · ${p.total == null ? '—' : p.total.toFixed(2)}${p.fin && p.fin !== p.sug ? ` · 建议${esc(p.sug || '—')}→最终${esc(p.fin)}` : p.fin ? ' · 已定' : ''}</small></span>`).join('') || '<span class="hint">暂无</span>'}</div>`;
+    }).join('')}</div></div>`;
+
   h += `<div class="card"><h2>各定级组进度 <span class="hint">点一个组只看这个组，再点取消</span></h2><div class="groups">${groups.map(g => {
       const arr = all.filter(p => p.grp === g), dn = arr.filter(p => p.done), avg = dn.length ? dn.reduce((s, p) => s + (p.total || 0), 0) / dn.length : null;
       return `<div class="grpc ${ui.grp === g ? 'on' : ''}" data-grp="${esc(g)}"><div class="n">${esc(g)}</div>
@@ -452,7 +466,7 @@ function render() {
       <div class="box warn"><b class="t">⚠️ 需关注（${attnList.length}）</b>${chipList(attnList, p => p.dept)}</div>
       <div class="box adj"><b class="t">🔁 校准已调整（${adjList.length}）</b>${chipList(adjList, p => `${p.sug}→${p.fin}`)}</div></div></div>`;
 
-  const views = [['done', `已出等级 ${done.length}`], ['nofin', `待定最终等级 ${noFin.length}`], ['cui', `崔总已写意见 ${cuiDone.length}`], ['attn', `需关注 ${attnList.length}`], ['max', `有满分项 ${maxList.length}`], ['adj', `校准已调整 ${adjList.length}`], ['miss', `资料未填完 ${notDone.length}`]];
+  const views = [['done', `已出等级 ${done.length}`], ['nofin', `待定最终等级 ${noFin.length}`], ['cui', `崔总已写意见 ${cuiDone.length}`], ['attn', `需关注 ${attnList.length}`], ['max', `有满分项 ${maxList.length}`], ['adj', `校准已调整 ${adjList.length}`], ...['AAA', 'AA', 'B', 'C'].map(g => ['g-' + g, `${g} ${done.filter(p => effG(p) === g).length}`]), ['miss', `资料未填完 ${notDone.length}`]];
   h += `<div class="card"><div class="bar2"><div class="seg">${views.map(([k, l]) => `<button class="${ui.view === k ? 'on' : ''}" data-view="${k}">${l}</button>`).join('')}</div>
       <select id="sort"><option value="total" ${ui.sort === 'total' ? 'selected' : ''}>按综合得分排序</option><option value="cal" ${ui.sort === 'cal' ? 'selected' : ''}>按校准参考分排序</option></select>
       <input type="search" id="q" placeholder="搜姓名 / 档案号" value="${esc(ui.q)}">
@@ -470,7 +484,7 @@ function render() {
         <div class="miss">${list.filter(p => p.grp === g).map(p => `<div class="mc" id="p-${esc(p.id)}"><b>${esc(p.name)}</b> <span class="sub">${esc(p.dept)} · ${esc(p.post)} · ${esc(p.state)}</span>
           <div class="tags">${p.missing.map(m => `<span>${esc(m)}</span>`).join('')}</div></div>`).join('')}</div>`).join('') || '<div class="empty">都填完了 👍</div>'}</div>`;
   } else {
-    list = list.filter(p => ui.view === 'done' ? p.done : ui.view === 'nofin' ? p.done && !p.fin : ui.view === 'cui' ? p.done && (p.cuiGrade || p.cuiNote) : ui.view === 'attn' ? p.attn : ui.view === 'max' ? p.maxItems.length : p.adjusted);
+    list = list.filter(p => ui.view === 'done' ? p.done : ui.view === 'nofin' ? p.done && !p.fin : ui.view === 'cui' ? p.done && (p.cuiGrade || p.cuiNote) : ui.view === 'attn' ? p.attn : ui.view === 'max' ? p.maxItems.length : ui.view.startsWith('g-') ? p.done && effG(p) === ui.view.slice(2) : p.adjusted);
     const key = ui.sort === 'cal' ? 'cal' : 'total';
     h += groups.filter(g => list.some(p => p.grp === g)).map(g => {
       const arr = list.filter(p => p.grp === g).sort((x, y) => (y[key] ?? -9) - (x[key] ?? -9));
@@ -501,7 +515,7 @@ function bind() {
   const q = $('q'); q.oninput = () => { ui.q = q.value; const pos = q.selectionStart; render(); const n = $('q'); n.focus(); n.setSelectionRange(pos, pos); };
   document.querySelectorAll('[data-jump]').forEach(el => el.onclick = () => {
     const p = people.find(x => x.id === el.dataset.jump); if (!p) return;
-    ui.q = ''; ui.grp = ''; ui.view = !p.done ? 'miss' : p.attn ? 'attn' : p.maxItems.length ? 'max' : 'adj'; render();
+    ui.q = ''; ui.grp = ''; ui.view = el.dataset.jv || (!p.done ? 'miss' : p.attn ? 'attn' : p.maxItems.length ? 'max' : 'adj'); render();
     const t = document.getElementById('p-' + p.id); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.style.boxShadow = '0 0 0 3px #3370ff'; setTimeout(() => t.style.boxShadow = '', 2000); }
   });
 }
