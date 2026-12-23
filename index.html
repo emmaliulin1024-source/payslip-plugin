@@ -31,7 +31,7 @@
 </head>
 <body>
 <h3>工资单 PDF 生成器</h3>
-<div class="tip">为指定月份的每位员工生成一份加密 PDF 工资单，存入附件字段。已经有 PDF 的员工会自动跳过。</div>
+<div class="tip">为指定月份和部门的每位员工生成一份加密 PDF 工资单，存入附件字段。已经有 PDF 的员工会自动跳过。</div>
 
 <label>数据表</label>
 <select id="table"></select>
@@ -44,6 +44,13 @@
   <select id="mField" style="flex:1"></select>
   <span style="flex:0 0 auto">等于</span>
   <input id="mValue" placeholder="例如 2026-11" style="flex:1">
+</div>
+
+<label>只处理哪个部门的记录</label>
+<div class="row" style="margin:0">
+  <select id="dField" style="flex:1"></select>
+  <span style="flex:0 0 auto">等于</span>
+  <select id="dValue" style="flex:1"></select>
 </div>
 
 <label class="chk"><input type="checkbox" id="skipDone" checked> 跳过已经有 PDF 的员工（防止重复生成）</label>
@@ -179,10 +186,48 @@ function autoMatch(keys) {
 function storeKey() { return 'payslip-map-v3-' + table.id; }
 function loadSaved() { try { return JSON.parse(localStorage.getItem(storeKey()) || '{}'); } catch (e) { return {}; } }
 function saveMap() {
-  const m = { pwd: $('pwd').value, att: $('att').value, company: $('company').value,
-              mField: $('mField').value, mValue: $('mValue').value, skipDone: $('skipDone').checked };
+  const m = {
+    pwd: $('pwd').value, att: $('att').value, company: $('company').value,
+    mField: $('mField').value, mValue: $('mValue').value,
+    dField: $('dField').value, dValue: $('dValue').value,
+    skipDone: $('skipDone').checked
+  };
   document.querySelectorAll('#map select').forEach(s => m[s.dataset.key] = s.value);
   try { localStorage.setItem(storeKey(), JSON.stringify(m)); } catch (e) { /* 忽略 */ }
+}
+
+/* ---------- 动态加载部门选项 ---------- */
+async function loadDeptOptions(keepVal) {
+  const dFieldId = $('dField').value;
+  const dSel = $('dValue');
+  if (!dFieldId) {
+    fillSelect(dSel, [], '— 全部部门 —', '');
+    dSel.disabled = true;
+    return;
+  }
+  dSel.disabled = false;
+  const f = fields.find(x => x.id === dFieldId);
+  let opts = [];
+  if (f && f.property && Array.isArray(f.property.options) && f.property.options.length) {
+    // 单选/多选字段直接读取选项列表
+    opts = f.property.options.map(o => o.name).filter(Boolean);
+  } else {
+    // 文本/查找引用/公式字段，扫描当前视图去重提取
+    dSel.innerHTML = '<option value="">加载部门中…</option>';
+    try {
+      const view = await table.getViewById($('view').value);
+      const rids = (await view.getVisibleRecordIdList()).filter(Boolean);
+      const set = new Set();
+      for (const rid of rids) {
+        const v = (await cell(dFieldId, rid)).trim();
+        if (v) v.split(/[,，\n]/).map(s => s.trim()).filter(Boolean).forEach(s => set.add(s));
+      }
+      opts = Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    } catch (e) { /* 忽略 */ }
+  }
+  const items = opts.map(name => ({ id: name, name }));
+  const target = keepVal !== undefined ? keepVal : dSel.value;
+  fillSelect(dSel, items, '— 全部部门 —', items.some(x => x.id === target) ? target : '');
 }
 
 async function loadTable(tableId) {
@@ -209,6 +254,10 @@ async function loadTable(tableId) {
   }
   fillSelect($('mField'), fields, '— 不限月份 —', saved.mField ?? autoMatch(['month', '月份']));
   if (saved.mValue) $('mValue').value = saved.mValue;
+
+  fillSelect($('dField'), fields, '— 不限部门 —', saved.dField ?? autoMatch(['部门', '所属部门', 'department', 'dept', '项目部']));
+  await loadDeptOptions(saved.dValue);
+
   if (saved.skipDone !== undefined) $('skipDone').checked = saved.skipDone;
   fillSelect($('pwd'), fields, '— 不加密 —', saved.pwd ?? autoMatch(['pin', 'password', '密码']));
   const atts = fields.filter(f => f.type === FieldType.Attachment);
@@ -354,6 +403,7 @@ async function process(onlyFirst) {
   saveMap();
   const mField = $('mField').value, mValue = $('mValue').value.trim();
   if (mField && !mValue) return alert('请填写要处理的月份值，例如 2026-11；或把月份字段选为「不限月份」');
+  const dField = $('dField').value, dValue = $('dValue').value;
   const skipDone = $('skipDone').checked;
   const view = await table.getViewById($('view').value);
   const all = (await view.getVisibleRecordIdList()).filter(Boolean);
@@ -371,6 +421,11 @@ async function process(onlyFirst) {
       if (!sample && v) sample = v;
       if (!monthOk(v)) continue;
     }
+    if (dField && dValue) {
+      const dv = (await cell(dField, rid)).trim();
+      const parts = dv.split(/[,，\n]/).map(s => s.trim());
+      if (dv !== dValue && !parts.includes(dValue)) continue;
+    }
     if (skipDone) {
       const v = await table.getCellValue(attId, rid);
       if (Array.isArray(v) && v.length) { doneCount++; continue; }
@@ -378,10 +433,11 @@ async function process(onlyFirst) {
     ids.push(rid);
     if (onlyFirst) break;
   }
-  log(`符合条件 ${ids.length} 人` + (skipDone && !onlyFirst ? `，已有 PDF 跳过 ${doneCount} 人` : ''));
+  const scopeText = dField && dValue ? `【${dValue}】` : '【全部部门】';
+  log(`${scopeText}符合条件 ${ids.length} 人` + (skipDone && !onlyFirst ? `，已有 PDF 跳过 ${doneCount} 人` : ''));
   if (!ids.length && mField && sample) log(`提示：月份字段里的值长这样「${sample}」，请对照修改月份值`, 'warn');
-  if (!ids.length) return alert('没有需要生成的记录：请检查月份值是否填对，或这个月是否已经全部生成过了');
-  if (!onlyFirst && !confirm(`将为 ${ids.length} 名员工生成工资单，继续吗？`)) return;
+  if (!ids.length) return alert('没有需要生成的记录：请检查月份、部门是否选对，或是否已经全部生成过了');
+  if (!onlyFirst && !confirm(`将为 ${scopeText} 的 ${ids.length} 名员工生成工资单，继续吗？`)) return;
 
   const attField = await table.getField(attId);
   const pwdId = $('pwd').value;
@@ -421,7 +477,9 @@ async function process(onlyFirst) {
     log('初始化失败：' + (e.message || e) + '\n请确认是在飞书多维表格的插件面板中打开。', 'warn');
   }
   $('table').onchange = e => loadTable(e.target.value);
-  ['pwd', 'att', 'company', 'mField', 'mValue', 'skipDone'].forEach(id => $(id).onchange = saveMap);
+  $('view').onchange = () => loadDeptOptions();
+  $('dField').onchange = async () => { await loadDeptOptions(''); saveMap(); };
+  ['pwd', 'att', 'company', 'mField', 'mValue', 'dValue', 'skipDone'].forEach(id => $(id).onchange = saveMap);
   $('btnTest').onclick = () => process(true);
   $('btnRun').onclick = () => process(false);
 })();
