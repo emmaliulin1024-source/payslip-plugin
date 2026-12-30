@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>薪酬底表清洗导出助手</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --primary: #1664ff;
+      --primary-hover: #0e52d8;
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --border: #e5e6eb;
+      --text: #1d2129;
+      --sub: #646a73;
+      --warn-bg: #fff7e8;
+      --warn-text: #d25f00;
+      --ok-bg: #e8ffea;
+      --ok-text: #009a29;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--bg);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .title {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0 0 4px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #e8f3ff;
+      color: var(--primary);
+      font-weight: 500;
+    }
+    .desc { color: var(--sub); font-size: 12px; margin: 0; line-height: 1.5; }
+    label { display: block; font-weight: 500; margin-bottom: 5px; }
+    select, input[type="text"] {
+      width: 100%;
+      height: 32px;
+      padding: 0 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13px;
+      background: #fff;
+    }
+    .mode-group {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .mode-btn {
+      padding: 8px 6px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text);
+      text-align: center;
+      transition: all 0.15s;
+    }
+    .mode-btn.active {
+      border-color: var(--primary);
+      background: #e8f3ff;
+      color: var(--primary);
+    }
+    .options {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--sub);
+    }
+    .options label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      font-weight: 400;
+      cursor: pointer;
+    }
+    .map-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 6px;
+      font-size: 12px;
+    }
+    .map-table th, .map-table td {
+      border-bottom: 1px solid var(--border);
+      padding: 5px 4px;
+      text-align: left;
+      vertical-align: middle;
+    }
+    .map-table th { color: var(--sub); font-weight: 500; background: #fafbfc; }
+    .map-table input[type="text"] { height: 26px; font-size: 12px; padding: 0 6px; }
+    .tag-skip {
+      font-size: 11px;
+      color: #86909c;
+      background: #f2f3f5;
+      padding: 1px 5px;
+      border-radius: 4px;
+      margin-left: 4px;
+    }
+    .scroll-box {
+      max-height: 260px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .btn-primary {
+      width: 100%;
+      height: 38px;
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-primary:disabled { background: #94bfff; cursor: not-allowed; }
+    .status-box {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 1.6;
+      display: none;
+    }
+    .status-ok { background: var(--ok-bg); color: var(--ok-text); }
+    .status-warn { background: var(--warn-bg); color: var(--warn-text); }
+    .warn-list { margin: 4px 0 0 16px; padding: 0; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="title">
+      <span>薪酬数据清洗导出</span>
+      <span class="badge">无视视图筛选</span>
+    </div>
+    <p class="desc">直接读取当前旧库底表全量记录，自动清洗表头、部门名与 NRC，剔除公式列并生成可导入新表的 Excel。</p>
+  </div>
+
+  <div class="card">
+    <label for="tableSelect">1. 选择要导出的旧数据表</label>
+    <select id="tableSelect"><option>正在连接飞书多维表格...</option></select>
+
+    <label style="margin-top: 10px;">2. 选择目标清洗模板</label>
+    <div class="mode-group">
+      <button type="button" class="mode-btn active" id="modePay1">导入 薪酬1（员工档案）</button>
+      <button type="button" class="mode-btn" id="modePay2">导入 薪酬2（年度绩效）</button>
+    </div>
+
+    <div class="options" id="extraOptions"></div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+      <label style="margin:0;">3. 核对导出字段映射（可直接修改）</label>
+      <span id="fieldCount" style="font-size:11px; color:var(--sub);"></span>
+    </div>
+    <div class="scroll-box">
+      <table class="map-table">
+        <thead>
+          <tr>
+            <th style="width:28px;">选</th>
+            <th>旧表列名</th>
+            <th>导出中文列名（新表）</th>
+          </tr>
+        </thead>
+        <tbody id="mappingBody">
+          <tr><td colspan="3" style="text-align:center; color:#86909c; padding:16px;">等待加载字段...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <button class="btn-primary" id="exportBtn" disabled>一键清洗并导出 Excel</button>
+  <div class="status-box" id="statusBox"></div>
+
+  <script type="module">
+    import { bitable } from 'https://cdn.jsdelivr.net/npm/@lark-base-open/js-sdk@0.5.0/+esm';
+
+    // 1. 自动剔除的字段类型：公式(20)、附件(17)、自动编号(1005)、创建/修改时间与人(1001-1004)
+    // 注：不剔除查找引用(19)和关联(18/21)，因为旧表的 Dep 等列可能是查找引用字段
+    const SKIP_FIELD_TYPES = new Set([17, 20, 1001, 1002, 1003, 1004, 1005]);
+
+    const FIELD_TYPE_LABELS = {
+      17: '附件列(已跳过)',
+      20: '公式列(已跳过)',
+      1005: '编号列(已跳过)'
+    };
+
+    // 2. 部门名称标准化映射 -> 严格对齐「薪酬6-部门与综管权限对照表」
+    const DEPT_RULES = [
+      { target: 'HQ', patterns: [/^hq$/i, /总部/, /办公楼/, /head\s*office/i] },
+      { target: '萨卡项目部', patterns: [/萨卡/, /saka/i] },
+      { target: '卢恩项目部', patterns: [/卢恩/, /luen/i, /luan/i, /lusaka[\s-]*ndola/i] },
+      { target: 'BASE', patterns: [/^base$/i, /基地/] },
+      { target: '房建项目部', patterns: [/房建/, /housing\s*project/i, /building/i] },
+      { target: '机场路桥项目部', patterns: [/机场/, /路桥/, /airport/i] }
+    ];
+    const STANDARD_DEPTS = new Set(DEPT_RULES.map(r => r.target));
+
+    // 3. 薪酬1 / 薪酬2 常见中英文列名智能映射字典（小写去空格匹配）
+    const PRESET_MAPPINGS = {
+      pay1: [
+        { target: '姓名', keys: ['name', 'employeename', 'fullname', '姓名', '员工姓名'] },
+        { target: 'NRC', keys: ['nrc', 'nrcno', 'nrcno.', 'nrcnumber', '身份证', '身份证号'] },
+        { target: '部门', keys: ['dep', 'dept', 'department', '部门', '所属部门', '项目部'] },
+        { target: '岗位', keys: ['occupation', 'position', 'jobtitle', 'title', '岗位', '职位', '工种'] },
+        { target: '性别', keys: ['sex', 'gender', '性别'] },
+        { target: '到任时间', keys: ['到任时间', '入职日期', '入职时间', 'dateofengagement', 'engagementdate', 'hiredate', 'joindate', 'entrydate'] },
+        { target: '合同开始日', keys: ['合同开始日', '合同起始日', '合同生效日', 'contractstart', 'contractstartdate', 'startdate', 'from'] },
+        { target: '基本工资', keys: ['基本工资', 'basic', 'basicsalary', 'basicpay', 'salary'] },
+        { target: '住房补贴', keys: ['住房补贴', '房补', 'housing', 'housingallowance'] },
+        { target: '午餐补贴', keys: ['午餐补贴', '餐补', 'lunch', 'lunchallowance', 'meal', 'mealallowance'] },
+        { target: '交通补贴', keys: ['交通补贴', '交通费', 'transport', 'transportallowance'] },
+        { target: '续签确认方', keys: ['续签确认方'] },
+        { target: '在职状态', keys: ['状态', '在职状态', 'status', 'employmentstatus'] }
+      ],
+      pay2: [
+        { target: '姓名', keys: ['name', 'employeename', '姓名', '员工姓名'] },
+        { target: 'NRC', keys: ['nrc', 'nrcno', 'nrcno.', 'nrcnumber'] },
+        { target: '部门', keys: ['dep', 'dept', 'department', '部门', '项目部'] },
+        { target: '岗位', keys: ['occupation', 'position', '岗位'] },
+        { target: '考核年份', keys: ['考核年份', '年份', '年度', 'year'] },
+        { target: '绩效等级', keys: ['绩效等级', '评优结果', '评优等级', '等级', '考核结果', 'rating', 'grade', 'result', 'award'] }
+      ]
+    };
+
+    // 常见无效序号列（自动不勾选）
+    const NOISE_COL_KEYS = new Set(['s/n', 'sn', 'no', 'no.', '序号', '编号']);
+
+    let currentMode = 'pay1';
+    let currentFields = [];
+    let currentTableMeta = [];
+
+    const tableSelect = document.getElementById('tableSelect');
+    const mappingBody = document.getElementById('mappingBody');
+    const exportBtn = document.getElementById('exportBtn');
+    const statusBox = document.getElementById('statusBox');
+    const fieldCount = document.getElementById('fieldCount');
+    const extraOptions = document.getElementById('extraOptions');
+    const modePay1Btn = document.getElementById('modePay1');
+    const modePay2Btn = document.getElementById('modePay2');
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function normKey(str) {
+      return String(str || '').toLowerCase().replace(/[\s_\-()（）]+/g, '');
+    }
+
+    function guessTargetName(rawName, mode) {
+      const k = normKey(rawName);
+      for (const rule of PRESET_MAPPINGS[mode]) {
+        if (rule.keys.includes(k)) return rule.target;
+      }
+      return rawName;
+    }
+
+    function formatDate(ts) {
+      const num = Number(ts);
+      if (isNaN(num)) return String(ts);
+      const d = new Date(num);
+      if (isNaN(d.getTime())) return String(ts);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    // 兼容提取飞书多维表格各种字段返回值（富文本、单选、多选、日期、查找引用、关联等）
+    function extractCellValue(val, fieldType, targetName) {
+      if (val === null || val === undefined) return '';
+      if (fieldType === 5 && typeof val === 'number') return formatDate(val);
+      if (typeof val === 'number') {
+        if (/时间|日期|date/i.test(targetName) && val > 631152000000 && val < 4102444800000) {
+          return formatDate(val);
+        }
+        return val;
+      }
+      if (typeof val === 'string') return val.trim();
+      if (typeof val === 'boolean') return val ? '是' : '否';
+
+      if (Array.isArray(val)) {
+        if (val.length === 0) return '';
+        if (fieldType === 1 || (typeof val[0] === 'object' && val[0] !== null && 'type' in val[0] && 'text' in val[0])) {
+          return val.map(item => (item && typeof item === 'object' ? (item.text ?? '') : String(item ?? ''))).join('').trim();
+        }
+        const parts = val
+          .map(item => extractCellValue(item, fieldType === 19 ? 0 : fieldType, targetName))
+          .filter(v => v !== '' && v !== null && v !== undefined);
+        return parts.length === 1 ? parts[0] : parts.join(', ');
+      }
+
+      if (typeof val === 'object') {
+        if ('text' in val && val.text !== undefined) return String(val.text).trim();
+        if ('name' in val && val.name !== undefined) return String(val.name).trim();
+        if ('value' in val && val.value !== undefined) return extractCellValue(val.value, fieldType, targetName);
+        if ('link' in val && val.link !== undefined) return String(val.link).trim();
+      }
+      return String(val).trim();
+    }
+
+    function cleanDepartment(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return { value: '', matched: false, changed: false };
+      for (const rule of DEPT_RULES) {
+        if (rule.patterns.some(p => p.test(s))) {
+          return { value: rule.target, matched: true, changed: rule.target !== s };
+        }
+      }
+      return { value: s, matched: STANDARD_DEPTS.has(s), changed: false };
+    }
+
+    function cleanNRC(raw) {
+      return String(raw || '')
+        .trim()
+        .replace(/\s+/g, '')
+        .replace(/[／\\]/g, '/');
+    }
+
+    function renderExtraOptions() {
+      if (currentMode === 'pay1') {
+        extraOptions.innerHTML = `
+          <label><input type="checkbox" id="optFillConfirm" checked />自动补齐「续签确认方」列（默认填：综管）</label>
+          <label><input type="checkbox" id="optCleanDept" checked />自动将部门名标准化为薪酬6标准值（HQ / 萨卡项目部 等）</label>
+          <label><input type="checkbox" id="optCleanNRC" checked />自动清理 NRC 空格与异常斜杠</label>
+        `;
+      } else {
+        extraOptions.innerHTML = `
+          <label><input type="checkbox" id="optFillYear" checked />自动补齐「考核年份」列（默认填：2026）</label>
+          <label><input type="checkbox" id="optCleanDept" checked />自动将部门名标准化为薪酬6标准值</label>
+          <label><input type="checkbox" id="optCleanNRC" checked />自动清理 NRC 空格与异常斜杠</label>
+        `;
+      }
+    }
+
+    function renderMappingTable() {
+      mappingBody.innerHTML = '';
+      let checkedCount = 0;
+
+      currentFields.forEach((f, idx) => {
+        const isSkippedType = SKIP_FIELD_TYPES.has(f.type);
+        const isNoiseCol = NOISE_COL_KEYS.has(normKey(f.name));
+        const guessed = guessTargetName(f.name, currentMode);
+        const isMatchedPreset = PRESET_MAPPINGS[currentMode].some(r => r.target === guessed);
+
+        const defaultChecked = !isSkippedType && !isNoiseCol;
+        if (defaultChecked) checkedCount++;
+
+        const tr = document.createElement('tr');
+        const skipTag = FIELD_TYPE_LABELS[f.type]
+          ? `<span class="tag-skip">${FIELD_TYPE_LABELS[f.type]}</span>`
+          : (isMatchedPreset ? `<span class="badge" style="margin-left:4px;">已匹配</span>` : '');
+
+        tr.innerHTML = `
+          <td><input type="checkbox" class="col-check" data-idx="${idx}" ${defaultChecked ? 'checked' : ''} ${isSkippedType ? 'disabled' : ''} /></td>
+          <td>${escapeHtml(f.name)} ${skipTag}</td>
+          <td><input type="text" class="col-target" data-idx="${idx}" value="${escapeHtml(guessed)}" ${isSkippedType ? 'disabled' : ''} /></td>
+        `;
+        mappingBody.appendChild(tr);
+      });
+
+      fieldCount.textContent = `共 ${currentFields.length} 列，已选 ${checkedCount} 列`;
+      mappingBody.querySelectorAll('.col-check').forEach(cb => {
+        cb.addEventListener('change', () => {
+          const n = mappingBody.querySelectorAll('.col-check:checked').length;
+          fieldCount.textContent = `共 ${currentFields.length} 列，已选 ${n} 列`;
+        });
+      });
+    }
+
+    async function loadTableFields(tableId) {
+      exportBtn.disabled = true;
+      mappingBody.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:16px; color:#86909c;">正在读取字段结构...</td></tr>';
+      const table = await bitable.base.getTableById(tableId);
+      currentFields = await table.getFieldMetaList();
+      renderMappingTable();
+      exportBtn.disabled = false;
+    }
+
+    async function init() {
+      try {
+        renderExtraOptions();
+        currentTableMeta = await bitable.base.getTableMetaList();
+        const activeTable = await bitable.base.getActiveTable();
+        const activeId = activeTable ? activeTable.id : (currentTableMeta[0]?.id || '');
+
+        tableSelect.innerHTML = currentTableMeta
+          .map(t => `<option value="${escapeHtml(t.id)}" ${t.id === activeId ? 'selected' : ''}>${escapeHtml(t.name)}</option>`)
+          .join('');
+
+        const activeMeta = currentTableMeta.find(t => t.id === activeId);
+        if (activeMeta && /评优|绩效/.test(activeMeta.name)) {
+          switchMode('pay2', false);
+        }
+
+        if (activeId) {
+          await loadTableFields(activeId);
+        }
+      } catch (err) {
+        statusBox.className = 'status-box status-warn';
+        statusBox.style.display = 'block';
+        statusBox.textContent = '初始化失败，请确认本页面已在飞书多维表格插件栏内打开：' + (err.message || err);
+      }
+    }
+
+    function switchMode(mode, rerenderFields = true) {
+      currentMode = mode;
+      modePay1Btn.classList.toggle('active', mode === 'pay1');
+      modePay2Btn.classList.toggle('active', mode === 'pay2');
+      renderExtraOptions();
+      if (rerenderFields && currentFields.length) renderMappingTable();
+    }
+
+    modePay1Btn.addEventListener('click', () => switchMode('pay1'));
+    modePay2Btn.addEventListener('click', () => switchMode('pay2'));
+
+    tableSelect.addEventListener('change', async (e) => {
+      const meta = currentTableMeta.find(t => t.id === e.target.value);
+      if (meta) {
+        if (/评优|绩效/.test(meta.name)) switchMode('pay2', false);
+        else if (/合同|员工|档案/.test(meta.name)) switchMode('pay1', false);
+      }
+      await loadTableFields(e.target.value);
+    });
+
+    exportBtn.addEventListener('click', async () => {
+      exportBtn.disabled = true;
+      exportBtn.textContent = '正在拉取全表并清洗数据...';
+      statusBox.style.display = 'none';
+
+      try {
+        const tableId = tableSelect.value;
+        const tableMeta = currentTableMeta.find(t => t.id === tableId);
+        const table = await bitable.base.getTableById(tableId);
+
+        const selectedCols = [];
+        mappingBody.querySelectorAll('.col-check:checked').forEach(cb => {
+          const idx = Number(cb.dataset.idx);
+          const targetInput = mappingBody.querySelector(`.col-target[data-idx="${idx}"]`);
+          const targetName = (targetInput.value || currentFields[idx].name).trim();
+          selectedCols.push({ field: currentFields[idx], targetName });
+        });
+
+        if (selectedCols.length === 0) {
+          throw new Error('请至少勾选一个要导出的字段');
+        }
+
+        // 分页读取底表全部记录（自动无视当前视图筛选）
+        let allRecords = [];
+        let pageToken = undefined;
+        let hasMore = true;
+        while (hasMore) {
+          const res = await table.getRecords({ pageSize: 500, pageToken });
+          allRecords = allRecords.concat(res.records || []);
+          hasMore = !!res.hasMore;
+          pageToken = res.pageToken;
+        }
+
+        const optCleanDept = document.getElementById('optCleanDept')?.checked;
+        const optCleanNRC = document.getElementById('optCleanNRC')?.checked;
+        const optFillConfirm = document.getElementById('optFillConfirm')?.checked;
+        const optFillYear = document.getElementById('optFillYear')?.checked;
+
+        const hasConfirmCol = selectedCols.some(c => c.targetName === '续签确认方');
+        const hasYearCol = selectedCols.some(c => c.targetName === '考核年份');
+
+        let deptFixedCount = 0;
+        let emptyNrcCount = 0;
+        let emptyHireDateCount = 0;
+        const unknownDepts = new Set();
+        const nrcCounter = new Map();
+
+        const rows = allRecords.map(rec => {
+          const rowObj = {};
+          selectedCols.forEach(({ field, targetName }) => {
+            let val = extractCellValue(rec.fields[field.id], field.type, targetName);
+
+            if (targetName === '部门' && optCleanDept) {
+              const d = cleanDepartment(val);
+              if (d.changed) deptFixedCount++;
+              if (val && !d.matched) unknownDepts.add(val);
+              val = d.value;
+            }
+
+            if (targetName === 'NRC') {
+              if (optCleanNRC) val = cleanNRC(val);
+              if (!val) emptyNrcCount++;
+              else nrcCounter.set(val, (nrcCounter.get(val) || 0) + 1);
+            }
+
+            if (targetName === '到任时间' && !val) {
+              emptyHireDateCount++;
+            }
+
+            rowObj[targetName] = val;
+          });
+
+          if (currentMode === 'pay1' && optFillConfirm && !hasConfirmCol) {
+            rowObj['续签确认方'] = '综管';
+          }
+          if (currentMode === 'pay2' && optFillYear && !hasYearCol) {
+            rowObj['考核年份'] = 2026;
+          }
+          return rowObj;
+        });
+
+        const validRows = rows.filter(r => Object.values(r).some(v => v !== '' && v !== null && v !== undefined));
+        if (validRows.length === 0) {
+          throw new Error('当前数据表没有可导出的有效记录');
+        }
+
+        const dupNrcs = [...nrcCounter.entries()].filter(([, cnt]) => cnt > 1).map(([k]) => k);
+
+        const ws = XLSX.utils.json_to_sheet(validRows);
+        const wb = XLSX.utils.book_new();
+        const sheetTitle = currentMode === 'pay1' ? '薪酬1导入数据' : '薪酬2导入数据';
+        XLSX.utils.book_append_sheet(wb, ws, sheetTitle);
+
+        const today = new Date().toISOString().slice(0, 10);
+        const safeTableName = (tableMeta?.name || '导出').replace(/[\\/:*?"<>|]/g, '_');
+        const fileName = `${sheetTitle}_${safeTableName}_${today}.xlsx`;
+        XLSX.writeFile(wb, fileName);
+
+        const warnings = [];
+        if (emptyNrcCount > 0) warnings.push(`发现 ${emptyNrcCount} 行缺少 NRC（导入前建议补齐）`);
+        if (dupNrcs.length > 0) warnings.push(`发现 ${dupNrcs.length} 个重复 NRC：${dupNrcs.slice(0, 5).join('、')}${dupNrcs.length > 5 ? ' 等' : ''}`);
+        if (unknownDepts.size > 0) warnings.push(`存在未自动识别的部门名：${[...unknownDepts].join('、')}（请核对是否与薪酬6一致）`);
+        if (currentMode === 'pay1' && emptyHireDateCount > 0) warnings.push(`有 ${emptyHireDateCount} 行「到任时间」为空（工龄涨薪将默认按 0 计算）`);
+
+        statusBox.className = 'status-box ' + (warnings.length ? 'status-warn' : 'status-ok');
+        statusBox.style.display = 'block';
+        statusBox.innerHTML = `
+          <div><strong>导出成功！</strong>共清洗导出 <strong>${validRows.length}</strong> 条全量记录，自动标准化部门 <strong>${deptFixedCount}</strong> 次。</div>
+          ${warnings.length ? `<ul class="warn-list">${warnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>` : '<div>所有 NRC 与部门名均已通过基础校验，可直接导入目标新表。</div>'}
+        `;
+      } catch (err) {
+        statusBox.className = 'status-box status-warn';
+        statusBox.style.display = 'block';
+        statusBox.textContent = '导出失败：' + (err.message || err);
+      } finally {
+        exportBtn.disabled = false;
+        exportBtn.textContent = '一键清洗并导出 Excel';
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>
